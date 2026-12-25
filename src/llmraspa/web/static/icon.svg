@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b88d8"/>
+      <stop offset="1" stop-color="#0050a0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#g)"/>
+  <!-- framework pore -->
+  <polygon points="32,10 51,21 51,43 32,54 13,43 13,21" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="3.5" stroke-linejoin="round"/>
+  <g fill="#ffffff">
+    <circle cx="32" cy="10" r="4"/><circle cx="51" cy="21" r="4"/><circle cx="51" cy="43" r="4"/>
+    <circle cx="32" cy="54" r="4"/><circle cx="13" cy="43" r="4"/><circle cx="13" cy="21" r="4"/>
+  </g>
+  <!-- adsorbed CO2 -->
+  <line x1="22" y1="32" x2="42" y2="32" stroke="#ffd36b" stroke-width="3"/>
+  <circle cx="22" cy="32" r="5" fill="#ff8a5c"/>
+  <circle cx="32" cy="32" r="4.2" fill="#ffd36b"/>
+  <circle cx="42" cy="32" r="5" fill="#ff8a5c"/>
+</svg>

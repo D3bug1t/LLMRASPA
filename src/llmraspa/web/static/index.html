@@ -4,143 +4,196 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LLM-RASPA</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="app">
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">◆</span>
-      <div>
-        <h1>LLM-RASPA</h1>
-        <p class="tagline">Describe an adsorption simulation in plain English</p>
-      </div>
+<div class="shell">
+  <!-- Navigation pane -->
+  <nav class="navpane" aria-label="Main">
+    <div class="app-title"><img src="icon.svg" alt="" width="20" height="20"><span>LLM-RASPA</span></div>
+    <button class="nav-item active" data-view="new" type="button"><span class="ico" aria-hidden="true">&#xE710;</span>New simulation</button>
+    <button class="nav-item" data-view="jobs" type="button"><span class="ico" aria-hidden="true">&#xE81C;</span>Jobs<span class="nav-count" id="nav-count"></span></button>
+    <div class="nav-running hidden" id="nav-running">
+      <button class="nav-item" data-view="new" type="button"><span class="ico spin" aria-hidden="true">&#xE895;</span><span id="nav-running-text">Running…</span></button>
     </div>
-    <div class="status" id="status" aria-live="polite"></div>
-  </header>
+    <div class="nav-spacer"></div>
+    <button class="nav-item" data-view="settings" type="button"><span class="ico" aria-hidden="true">&#xE713;</span>Settings</button>
+  </nav>
 
-  <!-- 1. Request -->
-  <section class="card" id="step-request">
-    <h2><span class="step">1</span>Request</h2>
-    <form id="search-form">
-      <label for="query" class="sr-only">Simulation request</label>
-      <textarea id="query" rows="3" placeholder="e.g. CO2 adsorption isotherm at 298 K on a high surface area MOF, 5 points up to 1 bar, 2000 cycles after 500 initialization cycles"></textarea>
-      <div class="examples" id="examples" aria-label="Example requests"></div>
-      <div class="upload-row">
-        <label class="button" for="cif-file">Use my own CIF…</label>
-        <input type="file" id="cif-file" accept=".cif" class="sr-only">
-        <span id="upload-status" class="hint">Optional. Otherwise MOFs are found in MOFdb.</span>
-      </div>
-      <div class="actions">
-        <button type="submit" class="primary" id="search-btn">Find MOFs</button>
-        <span class="hint" id="search-hint"></span>
-      </div>
-    </form>
-  </section>
+  <main class="content">
+    <div class="infobar error hidden" id="error" role="alert"></div>
 
-  <!-- 2. Review -->
-  <section class="card hidden" id="step-review">
-    <h2><span class="step">2</span>Check the parameters and pick a MOF</h2>
-    <div class="review-grid">
-      <div>
-        <h3>What the model understood <span class="muted">(edit anything)</span></h3>
-        <div class="fields">
-          <label>Adsorbate
-            <input id="f-molecule" list="molecules" autocomplete="off">
-            <datalist id="molecules">
-              <option>CO2</option><option>methane</option><option>N2</option><option>O2</option>
-              <option>argon</option><option>helium</option><option>ethane</option><option>propane</option>
-            </datalist>
-          </label>
-          <label>Temperature (K)<input id="f-temp" type="number" step="any" min="1"></label>
-          <label class="wide">Pressures (bar, comma-separated)<input id="f-pressures" autocomplete="off"></label>
-          <label>Production cycles<input id="f-cycles" type="number" min="1" step="1"></label>
-          <label>Initialization cycles<input id="f-init" type="number" min="0" step="1"></label>
-          <label class="wide">Framework charges
-            <select id="f-charges">
-              <option value="auto">Auto (CIF charges if present, else EQeq for CO2/N2/O2)</option>
-              <option value="eqeq">EQeq (hMOF database scheme)</option>
-              <option value="qeq">Qeq (RASPA built-in)</option>
-              <option value="cif">From the CIF</option>
-              <option value="none">None (no electrostatics)</option>
-            </select>
-          </label>
+    <!-- ============ New simulation ============ -->
+    <section class="view" id="view-new">
+      <header class="page-header">
+        <h1>New simulation</h1>
+        <p class="subtitle">Describe a GCMC adsorption simulation in plain English. You review everything before it runs.</p>
+      </header>
+
+      <section class="card" id="step-request">
+        <h2><span class="step">1</span>Request</h2>
+        <form id="search-form">
+          <label for="query" class="sr-only">Simulation request</label>
+          <textarea id="query" rows="3" placeholder="e.g. CO2 adsorption isotherm at 298 K on a high surface area MOF, 5 points up to 1 bar, 2000 cycles after 500 initialization cycles"></textarea>
+          <div class="examples" id="examples" aria-label="Example requests"></div>
+          <div class="actions">
+            <button type="submit" class="btn accent" id="search-btn"><span class="ico" aria-hidden="true">&#xE721;</span>Find MOFs</button>
+            <label class="btn" for="cif-file"><span class="ico" aria-hidden="true">&#xE898;</span>Use my own CIF…</label>
+            <input type="file" id="cif-file" accept=".cif" class="sr-only">
+            <span class="hint" id="search-hint"></span>
+          </div>
+          <div id="upload-status" class="hint upload-status"></div>
+        </form>
+      </section>
+
+      <section class="card hidden" id="step-review">
+        <h2><span class="step">2</span>Check the parameters and pick a MOF</h2>
+        <div class="review-grid">
+          <div>
+            <h3>What the model understood <span class="muted">(edit anything)</span></h3>
+            <div class="fields">
+              <label>Adsorbate
+                <input id="f-molecule" list="molecules" autocomplete="off">
+                <datalist id="molecules">
+                  <option>CO2</option><option>methane</option><option>N2</option><option>O2</option>
+                  <option>argon</option><option>helium</option><option>ethane</option><option>propane</option>
+                </datalist>
+              </label>
+              <label>Temperature (K)<input id="f-temp" type="number" step="any" min="1"></label>
+              <label class="wide">Pressures (bar, comma-separated)<input id="f-pressures" autocomplete="off"></label>
+              <label>Production cycles<input id="f-cycles" type="number" min="1" step="1"></label>
+              <label>Initialization cycles<input id="f-init" type="number" min="0" step="1"></label>
+              <label class="wide">Framework charges
+                <select id="f-charges">
+                  <option value="auto">Auto (CIF charges if present, else EQeq for CO2/N2/O2)</option>
+                  <option value="eqeq">EQeq (hMOF database scheme)</option>
+                  <option value="qeq">Qeq (RASPA built-in)</option>
+                  <option value="cif">From the CIF</option>
+                  <option value="none">None (no electrostatics)</option>
+                </select>
+              </label>
+            </div>
+            <p class="muted small" id="defaults-note"></p>
+            <div class="filters" id="filters"></div>
+          </div>
+          <div>
+            <h3>Candidate MOFs <span class="muted" id="cand-count"></span></h3>
+            <div class="table-wrap">
+              <table class="cands">
+                <thead><tr><th></th><th>MOF</th><th class="num">Void fraction</th><th class="num">PLD (Å)</th><th class="num">LCD (Å)</th><th class="num">Surface area (m²/g)</th></tr></thead>
+                <tbody id="cand-body"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
-        <p class="muted small" id="defaults-note"></p>
-        <div class="filters" id="filters"></div>
-      </div>
-      <div>
-        <h3>Candidate MOFs <span class="muted" id="cand-count"></span></h3>
-        <div class="table-wrap">
-          <table class="cands">
-            <thead><tr><th></th><th>MOF</th><th class="num">Void fraction</th><th class="num">PLD (Å)</th><th class="num">LCD (Å)</th><th class="num">Surface area (m²/g)</th></tr></thead>
-            <tbody id="cand-body"></tbody>
+        <div class="preflight hidden" id="preflight">
+          <h3>Pre-flight check <span class="muted" id="preflight-summary"></span></h3>
+          <ul class="checks" id="checks"></ul>
+          <details class="expander">
+            <summary>Show the RASPA input that will run</summary>
+            <pre id="input-preview"></pre>
+          </details>
+          <label class="override hidden" id="override-row"><input type="checkbox" id="override"> Run anyway despite the errors above (not recommended)</label>
+        </div>
+        <div class="actions">
+          <button class="btn accent" id="run-btn" disabled type="button"><span class="ico" aria-hidden="true">&#xE768;</span>Run simulation</button>
+          <span class="hint" id="run-hint">Pick a MOF to continue.</span>
+        </div>
+      </section>
+
+      <section class="card hidden" id="step-progress">
+        <h2><span class="step">3</span><span id="progress-title">Running RASPA</span></h2>
+        <div class="progress" role="progressbar" aria-valuemin="0" id="progressbar"><div id="progress-fill"></div></div>
+        <p class="muted" id="progress-text"></p>
+        <div class="actions"><button class="btn" id="cancel-btn" type="button"><span class="ico" aria-hidden="true">&#xE711;</span>Cancel simulation</button></div>
+      </section>
+    </section>
+
+    <!-- ============ Results (live or from history) ============ -->
+    <section class="view hidden" id="view-results">
+      <header class="page-header with-back">
+        <button class="btn subtle icon-only" id="back-btn" type="button" aria-label="Back to jobs" title="Back to jobs"><span class="ico" aria-hidden="true">&#xE72B;</span></button>
+        <div>
+          <h1 id="results-title">Results</h1>
+          <p class="subtitle" id="summary"></p>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="badges" id="badges"></div>
+        <div class="notes" id="notes"></div>
+        <div class="tiles hidden" id="tiles"></div>
+        <div id="chart-block" class="hidden">
+          <div class="segmented" role="tablist">
+            <button role="tab" aria-selected="true" data-view="chart" type="button">Chart</button>
+            <button role="tab" aria-selected="false" data-view="table" type="button">Table</button>
+          </div>
+          <div class="viz-root" id="chart-view">
+            <div class="chart" id="chart"></div>
+            <div class="tooltip hidden" id="tooltip" role="status"></div>
+          </div>
+        </div>
+        <div class="table-wrap" id="table-view">
+          <table class="results">
+            <thead><tr><th class="num">P (bar)</th><th class="num">Absolute (mol/kg)</th><th class="num" title="95% confidence interval reported by RASPA">± (95% CI)</th><th class="num">Excess (mol/kg)</th><th class="num">cm³(STP)/g</th><th class="num">ΔH (kJ/mol)</th><th>Convergence</th><th title="Running average of the absolute loading during production">Running avg.</th><th>Status</th></tr></thead>
+            <tbody id="results-body"></tbody>
           </table>
         </div>
-      </div>
-    </div>
-    <div class="preflight hidden" id="preflight">
-      <h3>Pre-flight check <span class="muted" id="preflight-summary"></span></h3>
-      <ul class="checks" id="checks"></ul>
-      <details class="input-preview">
-        <summary>Show the RASPA input that will run</summary>
-        <pre id="input-preview"></pre>
-      </details>
-      <label class="override hidden" id="override-row"><input type="checkbox" id="override"> Run anyway despite the errors above (not recommended)</label>
-    </div>
-    <div class="actions">
-      <button class="primary" id="run-btn" disabled>Run simulation</button>
-      <span class="hint" id="run-hint">Pick a MOF to continue.</span>
-    </div>
-  </section>
+      </section>
 
-  <!-- 3. Progress -->
-  <section class="card hidden" id="step-progress">
-    <h2><span class="step">3</span><span id="progress-title">Running RASPA</span></h2>
-    <div class="progress" role="progressbar" aria-valuemin="0" id="progressbar"><div id="progress-fill"></div></div>
-    <p class="muted" id="progress-text"></p>
-    <div class="actions"><button id="cancel-btn" type="button">Cancel simulation</button></div>
-  </section>
+      <section class="card benchmark hidden" id="benchmark"></section>
 
-  <!-- 4. Results -->
-  <section class="card hidden" id="step-results">
-    <h2><span class="step">4</span>Results</h2>
-    <p class="summary" id="summary"></p>
-    <div class="badges" id="badges"></div>
-    <div class="notes" id="notes"></div>
-    <div class="tiles hidden" id="tiles"></div>
-    <div id="chart-block" class="hidden">
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected="true" data-view="chart">Chart</button>
-        <button role="tab" aria-selected="false" data-view="table">Table</button>
-      </div>
-      <div class="viz-root" id="chart-view">
-        <div class="chart" id="chart"></div>
-        <div class="tooltip hidden" id="tooltip" role="status"></div>
-      </div>
-    </div>
-    <div class="table-wrap" id="table-view">
-      <table class="results">
-        <thead><tr><th class="num">P (bar)</th><th class="num">Absolute (mol/kg)</th><th class="num" title="95% confidence interval reported by RASPA">± (95% CI)</th><th class="num">Excess (mol/kg)</th><th class="num">cm³(STP)/g</th><th class="num">ΔH (kJ/mol)</th><th>Convergence</th><th title="Running average of the absolute loading during production">Running avg.</th><th>Status</th></tr></thead>
-        <tbody id="results-body"></tbody>
-      </table>
-    </div>
-    <div class="benchmark hidden" id="benchmark"></div>
-    <div class="methods" id="methods-card">
-      <div class="methods-head"><h3>Methods paragraph</h3><button id="copy-methods" type="button">Copy</button></div>
-      <p id="methods-text"></p>
-      <ol class="refs" id="methods-refs"></ol>
-    </div>
-    <div class="actions">
-      <a class="button primary-outline" id="dl-bundle" download>Download reproducibility bundle (.zip)</a>
-      <a class="button" id="dl-json" download>Download job.json</a>
-      <a class="button hidden" id="dl-png" download>Download plot (PNG)</a>
-      <button id="again-btn">New request</button>
-      <span class="hint" id="jobdir"></span>
-    </div>
-  </section>
+      <section class="card" id="methods-card">
+        <div class="card-head"><h2>Methods paragraph</h2><button class="btn" id="copy-methods" type="button"><span class="ico" aria-hidden="true">&#xE8C8;</span><span>Copy</span></button></div>
+        <p id="methods-text"></p>
+        <ol class="refs" id="methods-refs"></ol>
+      </section>
 
-  <div class="error hidden" id="error" role="alert"></div>
+      <div class="actions page-actions">
+        <a class="btn accent" id="dl-bundle" download><span class="ico" aria-hidden="true">&#xE896;</span>Reproducibility bundle (.zip)</a>
+        <a class="btn" id="dl-json" download><span class="ico" aria-hidden="true">&#xE896;</span>job.json</a>
+        <a class="btn hidden" id="dl-png" download><span class="ico" aria-hidden="true">&#xE896;</span>Plot (PNG)</a>
+        <button class="btn" id="again-btn" type="button"><span class="ico" aria-hidden="true">&#xE710;</span>New simulation</button>
+      </div>
+      <p class="hint" id="jobdir"></p>
+    </section>
+
+    <!-- ============ Jobs ============ -->
+    <section class="view hidden" id="view-jobs">
+      <header class="page-header">
+        <h1>Jobs</h1>
+        <p class="subtitle">Every finished simulation, saved on disk. Select one to open its results.</p>
+      </header>
+      <div class="toolbar">
+        <div class="search-box"><span class="ico" aria-hidden="true">&#xE721;</span><input id="jobs-filter" placeholder="Filter by MOF, gas or request" aria-label="Filter jobs"></div>
+        <button class="btn" id="jobs-refresh" type="button"><span class="ico" aria-hidden="true">&#xE72C;</span>Refresh</button>
+      </div>
+      <section class="card flush">
+        <div class="table-wrap tall">
+          <table class="jobs">
+            <thead><tr><th>Date</th><th>MOF</th><th>Gas</th><th class="num">T (K)</th><th class="num">Pressures (bar)</th><th>Charges</th><th>Convergence</th><th class="num">Δ published</th><th>Status</th></tr></thead>
+            <tbody id="jobs-body"></tbody>
+          </table>
+        </div>
+        <p class="empty hidden" id="jobs-empty">No simulations yet. Start one from <strong>New simulation</strong>.</p>
+      </section>
+    </section>
+
+    <!-- ============ Settings ============ -->
+    <section class="view hidden" id="view-settings">
+      <header class="page-header">
+        <h1>Settings</h1>
+        <p class="subtitle">Connection status and where things are stored.</p>
+      </header>
+      <section class="card settings-list" id="settings-list"></section>
+      <section class="card">
+        <h2>About</h2>
+        <p class="small">LLM-RASPA turns plain-English requests into checked RASPA GCMC simulations: Gemini extracts the request, MOFdb supplies structures and published isotherms, RASPA runs the Monte Carlo, and every result comes with convergence checks, a benchmark against published data where available, a methods paragraph and a reproducibility bundle.</p>
+        <p class="small muted" id="about-version"></p>
+      </section>
+    </section>
+  </main>
 </div>
 <script src="app.js"></script>
 </body>

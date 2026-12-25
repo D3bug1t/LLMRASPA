@@ -36,25 +36,40 @@ function showError(message) {
   const box = $("error");
   box.textContent = message;
   box.classList.toggle("hidden", !message);
-  if (message) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (message) document.querySelector(".content").scrollTo({ top: 0, behavior: "smooth" });
 }
 const show = (id, visible = true) => $(id).classList.toggle("hidden", !visible);
 
-// ---------- status ----------
-async function loadStatus() {
-  try {
-    const s = await api("/api/status");
-    const box = $("status");
-    box.replaceChildren(
-      chip(s.llm ? `LLM: ${s.llm}` : "No API key: mock intent", s.llm ? "var(--good)" : "var(--warning)"),
-      chip(s.raspa_dir ? "RASPA ready" : "RASPA_DIR not set", s.raspa_dir ? "var(--good)" : "var(--critical)"),
-    );
-  } catch { /* status is informational */ }
+// ---------- navigation ----------
+const VIEWS = ["new", "results", "jobs", "settings"];
+function showView(name) {
+  VIEWS.forEach((v) => show(`view-${v}`, v === name));
+  const navTarget = name === "results" ? "jobs" : name;
+  document.querySelectorAll(".navpane > .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === navTarget));
+  if (name === "jobs") loadHistory();
+  if (name === "settings") loadStatus();
+  document.querySelector(".content").scrollTo({ top: 0 });
 }
-function chip(text, color) {
-  const dot = el("span", { class: "dot" });
-  dot.style.background = color;
-  return el("span", { class: "chip" }, dot, text);
+
+// ---------- settings / status ----------
+async function loadStatus() {
+  let s;
+  try { s = await api("/api/status"); } catch { return; }
+  $("nav-count").textContent = s.runs ? String(s.runs) : "";
+  const row = (glyph, name, desc, ok, stateText) => {
+    const dot = el("span", { class: "dot" });
+    dot.style.background = ok === null ? "var(--text-3)" : ok ? "var(--success)" : "var(--critical)";
+    return el("div", { class: "setting" }, el("span", { class: "ico", "aria-hidden": "true" }, glyph),
+      el("div", {}, el("div", { class: "name" }, name), el("div", { class: "desc" }, desc)),
+      el("span", { class: "state" }, dot, stateText));
+  };
+  $("settings-list").replaceChildren(
+    row("\uE8BD", "Language model", s.llm ? `Gemini model ${s.llm}. Set GOOGLE_API_KEY / LLMRASPA_MODEL in .env.` : "No GOOGLE_API_KEY in .env: requests use a fixed demo intent.", !!s.llm, s.llm ? "Connected" : "Not configured"),
+    row("\uE950", "RASPA", s.raspa_dir || "RASPA_DIR is not set in .env.", !!s.raspa_dir, s.raspa_dir ? "Ready" : "Missing"),
+    row("\uE945", "EQeq charges", s.eqeq ? "pyeqeq installed: EQeq is available as a charge method." : "pyeqeq not installed: CO2/N2/O2 fall back to RASPA's Qeq.", s.eqeq, s.eqeq ? "Available" : "Unavailable"),
+    row("\uE8B7", "Data folder", `${s.work_dir} (runs/ holds every job, structures/ your uploads)`, null, `${s.runs} job${s.runs === 1 ? "" : "s"}`),
+  );
+  $("about-version").textContent = `Version ${s.version}`;
 }
 
 // ---------- step 1: upload (optional) ----------
@@ -96,7 +111,7 @@ async function onSearch(event) {
   const query = $("query").value.trim();
   if (!query) { $("query").focus(); return; }
   showError("");
-  ["step-review", "step-progress", "step-results"].forEach((id) => show(id, false));
+  ["step-review", "step-progress"].forEach((id) => show(id, false));
   $("search-btn").disabled = true;
   $("search-hint").textContent = "Reading your request and searching MOFdb…";
   try {
@@ -228,7 +243,6 @@ async function onRun() {
   let intent;
   try { intent = editedIntent(); } catch (err) { showError(err.message); return; }
   $("run-btn").disabled = true;
-  show("step-results", false);
   try {
     const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ query: state.query, intent, mof: state.selected, structure_id: state.structure?.id ?? null, force: $("override").checked }) });
     state.jobId = id;
@@ -261,17 +275,23 @@ async function poll(id) {
     : frac === 0 ? `Starting RASPA (setup and charge equilibration)… ${job.elapsed_s ? `${job.elapsed_s} s` : ""}${job.elapsed_s > 90 ? " · setup is taking unusually long; cancel if the structure may be faulty" : ""}`
     : `${Math.round(100 * frac)}% of the Monte Carlo cycles done${eta} · ${job.done} of ${job.total} pressure point${job.total > 1 ? "s" : ""} finished`;
 
+  show("nav-running", job.status === "running" || job.status === "queued");
+  $("nav-running-text").textContent = job.status === "queued" ? "Queued" : `${job.framework}: ${Math.round(100 * frac)}%`;
   if (job.status === "running" || job.status === "queued") { setTimeout(() => poll(id), 1500); return; }
   show("step-progress", false);
   $("run-btn").disabled = false;
   if (job.status === "failed") { showError(`Simulation failed: ${job.error}`); return; }
   if (job.status === "cancelled") { showError(`Simulation cancelled. ${job.error ?? ""}`); return; }
-  renderResults(job);
+  renderResults(job.result);
+  loadStatus();
 }
 
 // ---------- step 4: results ----------
-function renderResults(job) {
-  const r = job.result, cfg = r.config;
+function jobName(r) { return r.name || r.job_dir.split("/").filter(Boolean).at(-1); }
+
+function renderResults(r) {
+  const cfg = r.config, name = jobName(r);
+  $("results-title").textContent = `${r.framework} · ${cfg.molecule} · ${cfg.temperature_k} K`;
   $("summary").textContent = `${r.framework} · ${cfg.molecule} at ${cfg.temperature_k} K · ${cfg.cycles.toLocaleString()} cycles after ${cfg.init_cycles.toLocaleString()} · ${cfg.unit_cells.join("×")} unit cells · ${cfg.forcefield} · finished in ${r.elapsed_s} s`;
 
   const conv = r.convergence || {};
@@ -315,13 +335,43 @@ function renderResults(job) {
   renderBenchmark(r);
   $("methods-text").textContent = r.methods || "";
   $("methods-refs").replaceChildren(...(r.references_cited || []).map((t) => el("li", {}, t)));
-  $("dl-bundle").href = `/api/jobs/${job.id}/bundle.zip`;
-  $("dl-json").href = `/api/jobs/${job.id}/files/job.json`;
-  $("dl-png").href = `/api/jobs/${job.id}/files/isotherm.png`;
+  $("dl-bundle").href = `/api/history/${name}/bundle.zip`;
+  $("dl-json").href = `/api/history/${name}/files/job.json`;
+  $("dl-png").href = `/api/history/${name}/files/isotherm.png`;
   show("dl-png", Boolean(r.isotherm_file));
   $("jobdir").textContent = `Files: ${r.job_dir}`;
-  show("step-results");
-  $("step-results").scrollIntoView({ behavior: "smooth", block: "start" });
+  showView("results");
+}
+
+// ---------- jobs (history) ----------
+let historyRows = [];
+async function loadHistory() {
+  try { historyRows = await api("/api/history"); } catch (err) { showError(`Could not load jobs: ${err.message}`); return; }
+  $("nav-count").textContent = historyRows.length ? String(historyRows.length) : "";
+  renderHistory();
+}
+function renderHistory() {
+  const q = $("jobs-filter").value.trim().toLowerCase();
+  const rows = historyRows.filter((j) => !q || [j.framework, j.molecule, j.query].some((v) => (v || "").toLowerCase().includes(q)));
+  const chargeLabel = { eqeq: "EQeq", qeq: "Qeq", cif: "CIF", none: "none" };
+  const convLabel = { converged: "Converged", noisy: "Noisy", unconverged: "Not converged", unknown: "Unknown" };
+  $("jobs-body").replaceChildren(...rows.map((j) => {
+    const pr = j.points > 1 ? `${+j.p_min_bar.toPrecision(3)}–${+j.p_max_bar.toPrecision(3)} (${j.points})` : `${+((j.p_max_bar ?? 0).toPrecision(3))}`;
+    const tr = el("tr", { tabindex: 0, title: j.query || "", onclick: () => openJob(j.name),
+      onkeydown: (e) => { if (e.key === "Enter") openJob(j.name); } },
+      el("td", {}, j.created ? new Date(j.created).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–"), el("td", {}, j.framework || "–"), el("td", {}, j.molecule || "–"),
+      el("td", { class: "num" }, fmt(j.temperature_k, 0)), el("td", { class: "num" }, pr), el("td", {}, chargeLabel[j.charge_method] ?? "–"),
+      el("td", {}, el("span", { class: `badge ${j.convergence || "unknown"}` }, convLabel[j.convergence] ?? "–")),
+      el("td", { class: "num" }, j.benchmark != null ? `${fmt(j.benchmark, 0)}%` : "–"),
+      el("td", {}, el("span", { class: `badge ${j.status}` }, j.status || "–")));
+    return tr;
+  }));
+  show("jobs-empty", rows.length === 0);
+}
+async function openJob(name) {
+  showError("");
+  try { renderResults(await api(`/api/history/${encodeURIComponent(name)}`)); }
+  catch (err) { showError(`Could not open ${name}: ${err.message}`); }
 }
 
 function sparkline(series) {
@@ -384,7 +434,7 @@ function renderTiles(run) {
 }
 
 function setView(view) {
-  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
+  document.querySelectorAll(".segmented button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === view)));
   show("chart-view", view === "chart");
   show("table-view", view === "table");
 }
@@ -530,12 +580,17 @@ $("f-charges").addEventListener("change", runPreflight);
 $("copy-methods").addEventListener("click", async () => {
   const refs = [...$("methods-refs").children].map((li, i) => `${i + 1}. ${li.textContent}`).join("\n");
   await navigator.clipboard.writeText(`${$("methods-text").textContent}\n\nReferences\n${refs}`);
-  $("copy-methods").textContent = "Copied"; setTimeout(() => { $("copy-methods").textContent = "Copy"; }, 1500);
+  const label = $("copy-methods").lastElementChild;
+  label.textContent = "Copied"; setTimeout(() => { label.textContent = "Copy"; }, 1500);
 });
 $("again-btn").addEventListener("click", () => {
-  ["step-review", "step-progress", "step-results"].forEach((id) => show(id, false));
-  showError(""); $("query").select(); window.scrollTo({ top: 0, behavior: "smooth" });
+  ["step-review", "step-progress"].forEach((id) => show(id, false));
+  showError(""); showView("new"); $("query").select();
 });
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+document.querySelectorAll(".segmented button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+$("back-btn").addEventListener("click", () => showView("jobs"));
+$("jobs-refresh").addEventListener("click", loadHistory);
+$("jobs-filter").addEventListener("input", renderHistory);
 renderExamples();
 loadStatus();

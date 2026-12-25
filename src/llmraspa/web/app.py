@@ -9,12 +9,15 @@ and, when finished, the parsed results.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import threading
 import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +115,11 @@ class Jobs:
             log.error("Job %s failed:\n%s", job_id, traceback.format_exc())
             self._update(job_id, status="failed", error=str(exc))
 
+    def active(self) -> list[dict]:
+        with self._lock:
+            return [{"id": j["id"], "framework": j["framework"], "status": j["status"]}
+                    for j in self._jobs.values() if j["status"] in {"queued", "running"}]
+
     def cancel(self, job_id: str) -> dict:
         with self._lock:
             if job_id not in self._jobs:
@@ -156,8 +164,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/status")
     def status() -> dict:
+        from .. import __version__
+        from ..charges import eqeq_available
+
         return {"llm": settings.llm_model if settings.google_api_key else None,
-                "raspa_dir": str(settings.raspa_dir) if settings.raspa_dir else None}
+                "raspa_dir": str(settings.raspa_dir) if settings.raspa_dir else None,
+                "work_dir": str(settings.work_dir), "version": __version__, "eqeq": eqeq_available(),
+                "runs": sum(1 for _ in settings.runs_dir.glob("*/job.json")) if settings.runs_dir.exists() else 0}
+
+    # --- job history (persisted in runs/<name>/job.json) ----------------------------------------
+    def job_folder(name: str) -> Path:
+        if not re.fullmatch(r"[\w.-]+", name or "") or name.startswith("."):
+            raise HTTPException(404)
+        folder = settings.runs_dir / name
+        if not (folder / "job.json").is_file():
+            raise HTTPException(404, "Job not found")
+        return folder
+
+    def summarize_job(folder: Path) -> dict | None:
+        try:
+            d = json.loads((folder / "job.json").read_text())
+        except (OSError, ValueError):
+            return None
+        cfg = d.get("config", {})
+        p = sorted(cfg.get("pressures_pa") or [])
+        return {
+            "name": folder.name, "framework": d.get("framework"), "molecule": cfg.get("molecule"),
+            "temperature_k": cfg.get("temperature_k"), "points": len(p),
+            "p_min_bar": p[0] / 1e5 if p else None, "p_max_bar": p[-1] / 1e5 if p else None,
+            "cycles": cfg.get("cycles"), "charge_method": cfg.get("charge_method"),
+            "status": d.get("status"), "convergence": (d.get("convergence") or {}).get("status"),
+            "benchmark": (d.get("benchmark") or {}).get("mean_abs_percent_diff"),
+            "query": d.get("query"), "elapsed_s": d.get("elapsed_s"),
+            # UTC with offset: WSL usually runs on UTC, so the window converts to the user's local time.
+            "created": datetime.fromtimestamp((folder / "job.json").stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+        }
+
+    @app.get("/api/history")
+    def history() -> list[dict]:
+        if not settings.runs_dir.exists():
+            return []
+        folders = sorted((f for f in settings.runs_dir.iterdir() if (f / "job.json").is_file()),
+                         key=lambda f: (f / "job.json").stat().st_mtime, reverse=True)
+        return [s for s in (summarize_job(f) for f in folders[:500]) if s]
+
+    @app.get("/api/history/{name}")
+    def history_item(name: str) -> dict:
+        d = json.loads((job_folder(name) / "job.json").read_text())
+        d["name"] = name
+        return d
+
+    @app.get("/api/history/{name}/files/{file}")
+    def history_file(name: str, file: str) -> FileResponse:
+        if file not in JOB_FILES:
+            raise HTTPException(404)
+        path = job_folder(name) / file
+        if not path.exists():
+            raise HTTPException(404)
+        return FileResponse(path, filename=f"{name}_{file}")
+
+    @app.get("/api/history/{name}/bundle.zip")
+    def history_bundle(name: str) -> Response:
+        folder = job_folder(name)
+        cfg = json.loads((folder / "job.json").read_text())["config"]
+        data = build_bundle(folder, settings.raspa_share, cfg["forcefield"], cfg["molecule_set"], cfg["molecule"])
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
     def resolve(name: str, structure_id: str | None):
         try:
@@ -204,6 +276,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/jobs")
     def start_job(req: JobRequest) -> dict:
         return {"id": jobs.submit(req, resolve(req.mof, req.structure_id))}
+
+    @app.get("/api/active")
+    def active() -> list[dict]:
+        """Queued or running jobs (used by the desktop launcher before it shuts the server down)."""
+        return jobs.active()
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str) -> dict:

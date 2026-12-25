@@ -34,6 +34,16 @@ Without `GOOGLE_API_KEY` the tool runs with a fixed mock intent, which is useful
 
 ## Usage
 
+### Desktop app (Windows)
+
+RASPA runs in WSL; the app window runs on Windows. After the setup above (inside WSL, with `pip install -e ".[web,eqeq]"`), create the shortcuts once from PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\install_shortcuts.ps1
+```
+
+This adds **LLM-RASPA** to the Desktop and Start menu. Opening it starts the server in WSL (hidden), shows a splash screen, then opens the app in its own window (Microsoft Edge app mode). Closing the window stops the server; if a simulation is still running you can keep it going in the background or stop it. The window has a navigation pane with **New simulation**, **Jobs** (every saved run, reopenable) and **Settings** (connection status and data folder). Server output goes to `%LOCALAPPDATA%\LLM-RASPA\server.log`. The launcher uses port 8765 (`LLMRASPA_PORT`) and the WSL environment `~/micromamba/envs/raspa` (`LLMRASPA_WSL_ENV`).
+
 ### Web UI
 
 ```bash

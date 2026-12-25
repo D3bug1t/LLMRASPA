@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>LLM-RASPA</title>
+  <style>
+    :root { color-scheme: light; --bg: #f3f3f3; --text: #1a1a1a; --text2: #5d5d5d; --accent: #005fb8; --track: #e5e5e5; }
+    @media (prefers-color-scheme: dark) { :root { color-scheme: dark; --bg: #202020; --text: #fff; --text2: #c5c5c5; --accent: #60cdff; --track: #3a3a3a; } }
+    html, body { height: 100%; margin: 0; }
+    body { display: grid; place-items: center; background: var(--bg); color: var(--text); font: 14px "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+    .box { text-align: center; width: 340px; }
+    img { width: 72px; height: 72px; }
+    h1 { font: 600 22px "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 14px 0 4px; }
+    p { color: var(--text2); margin: 0 0 18px; }
+    .bar { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+    .bar div { width: 30%; height: 100%; background: var(--accent); border-radius: 2px; animation: slide 1.4s ease-in-out infinite; }
+    @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+    .err { color: #c42b1c; white-space: pre-wrap; text-align: left; font-size: 13px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <img src="../src/llmraspa/web/static/icon.svg" alt="">
+    <h1>LLM-RASPA</h1>
+    <p id="msg">Starting the simulation server in WSL…</p>
+    <div class="bar" id="bar"><div></div></div>
+    <div class="err" id="err" hidden></div>
+  </div>
+  <script>
+    const port = new URLSearchParams(location.search).get("port") || "8765";
+    const url = `http://127.0.0.1:${port}/`;
+    const started = Date.now();
+    async function check() {
+      try {
+        await fetch(url + "api/status", { mode: "no-cors", cache: "no-store" });
+        location.replace(url);
+        return;
+      } catch { /* not up yet */ }
+      const s = Math.round((Date.now() - started) / 1000);
+      document.getElementById("msg").textContent = `Starting the simulation server in WSL… ${s} s`;
+      if (s > 90) {
+        document.getElementById("bar").hidden = true;
+        const e = document.getElementById("err");
+        e.hidden = false;
+        e.textContent = "The server did not start.\n\nCheck the log at %LOCALAPPDATA%\\LLM-RASPA\\server.log, " +
+          "and that WSL, the micromamba 'raspa' environment and the .env file are set up (see README).";
+        return;
+      }
+      setTimeout(check, 700);
+    }
+    check();
+  </script>
+</body>
+</html>
