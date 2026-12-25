@@ -32,6 +32,17 @@ Without `GOOGLE_API_KEY` the tool runs with a fixed mock intent, which is useful
 
 ## Usage
 
+### Web UI
+
+```bash
+pip install -e ".[web]"
+llmraspa-web            # then open http://127.0.0.1:8000
+```
+
+Type a request, check (and edit) the parameters the model extracted, pick a MOF from the candidate table, and watch the pressure points finish. Results show as an interactive isotherm chart (or summary tiles for a single pressure) with a table view, plus downloads for `job.json` and the plot. Simulations queue and run one at a time.
+
+### Command line
+
 Interactive session (type requests, choose a MOF from the table):
 
 ```bash
@@ -73,6 +84,7 @@ src/llmraspa/
   plotting.py     isotherm plot
   workflow.py     the pipeline (CLI and API front ends share it)
   cli.py, backend.py
+  web/            FastAPI app + static page (vanilla JS, no build step)
 examples/
 ```
 

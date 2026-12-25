@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLM-RASPA</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <div>
+        <h1>LLM-RASPA</h1>
+        <p class="tagline">Describe an adsorption simulation in plain English</p>
+      </div>
+    </div>
+    <div class="status" id="status" aria-live="polite"></div>
+  </header>
+
+  <!-- 1. Request -->
+  <section class="card" id="step-request">
+    <h2><span class="step">1</span>Request</h2>
+    <form id="search-form">
+      <label for="query" class="sr-only">Simulation request</label>
+      <textarea id="query" rows="3" placeholder="e.g. CO2 adsorption isotherm at 298 K on a high surface area MOF, 5 points up to 1 bar, 2000 cycles after 500 initialization cycles"></textarea>
+      <div class="examples" id="examples" aria-label="Example requests"></div>
+      <div class="actions">
+        <button type="submit" class="primary" id="search-btn">Find MOFs</button>
+        <span class="hint" id="search-hint"></span>
+      </div>
+    </form>
+  </section>
+
+  <!-- 2. Review -->
+  <section class="card hidden" id="step-review">
+    <h2><span class="step">2</span>Check the parameters and pick a MOF</h2>
+    <div class="review-grid">
+      <div>
+        <h3>What the model understood <span class="muted">(edit anything)</span></h3>
+        <div class="fields">
+          <label>Adsorbate
+            <input id="f-molecule" list="molecules" autocomplete="off">
+            <datalist id="molecules">
+              <option>CO2</option><option>methane</option><option>N2</option><option>O2</option>
+              <option>argon</option><option>helium</option><option>ethane</option><option>propane</option>
+            </datalist>
+          </label>
+          <label>Temperature (K)<input id="f-temp" type="number" step="any" min="1"></label>
+          <label class="wide">Pressures (bar, comma-separated)<input id="f-pressures" autocomplete="off"></label>
+          <label>Production cycles<input id="f-cycles" type="number" min="1" step="1"></label>
+          <label>Initialization cycles<input id="f-init" type="number" min="0" step="1"></label>
+        </div>
+        <p class="muted small" id="defaults-note"></p>
+        <div class="filters" id="filters"></div>
+      </div>
+      <div>
+        <h3>Candidate MOFs <span class="muted" id="cand-count"></span></h3>
+        <div class="table-wrap">
+          <table class="cands">
+            <thead><tr><th></th><th>MOF</th><th class="num">Void fraction</th><th class="num">PLD (Å)</th><th class="num">LCD (Å)</th><th class="num">Surface area (m²/g)</th></tr></thead>
+            <tbody id="cand-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="run-btn" disabled>Run simulation</button>
+      <span class="hint" id="run-hint">Pick a MOF to continue.</span>
+    </div>
+  </section>
+
+  <!-- 3. Progress -->
+  <section class="card hidden" id="step-progress">
+    <h2><span class="step">3</span><span id="progress-title">Running RASPA</span></h2>
+    <div class="progress" role="progressbar" aria-valuemin="0" id="progressbar"><div id="progress-fill"></div></div>
+    <p class="muted" id="progress-text"></p>
+  </section>
+
+  <!-- 4. Results -->
+  <section class="card hidden" id="step-results">
+    <h2><span class="step">4</span>Results</h2>
+    <p class="summary" id="summary"></p>
+    <div class="notes" id="notes"></div>
+    <div class="tiles hidden" id="tiles"></div>
+    <div id="chart-block" class="hidden">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-view="chart">Chart</button>
+        <button role="tab" aria-selected="false" data-view="table">Table</button>
+      </div>
+      <div class="viz-root" id="chart-view">
+        <div class="chart" id="chart"></div>
+        <div class="tooltip hidden" id="tooltip" role="status"></div>
+      </div>
+    </div>
+    <div class="table-wrap" id="table-view">
+      <table class="results">
+        <thead><tr><th class="num">P (bar)</th><th class="num">Absolute (mol/kg)</th><th class="num">±</th><th class="num">Excess (mol/kg)</th><th class="num">cm³(STP)/g</th><th class="num">ΔH (kJ/mol)</th><th>Status</th></tr></thead>
+        <tbody id="results-body"></tbody>
+      </table>
+    </div>
+    <div class="actions">
+      <a class="button" id="dl-json" download>Download job.json</a>
+      <a class="button hidden" id="dl-png" download>Download plot (PNG)</a>
+      <button id="again-btn">New request</button>
+      <span class="hint" id="jobdir"></span>
+    </div>
+  </section>
+
+  <div class="error hidden" id="error" role="alert"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

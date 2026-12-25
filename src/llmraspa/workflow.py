@@ -7,7 +7,7 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .config import Settings
 from .discovery import Candidate, MofDiscovery
@@ -40,13 +40,16 @@ class WorkflowEngine:
             return [named] if named else []
         return self.discovery.search(intent.discovery, molecule=intent.simulation.molecule)
 
-    def simulate(self, intent: Intent, candidate: Candidate, query: str = "") -> dict:
+    def simulate(
+        self, intent: Intent, candidate: Candidate, query: str = "",
+        on_point_done: Callable[[dict], Any] | None = None,
+    ) -> dict:
         s = self.settings
         cfg = build_config(intent.simulation, candidate, s.raspa_share)
         job_dir = new_job_dir(s.runs_dir, candidate.name)
         started = time.time()
 
-        runs = run_job(cfg, candidate.cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers)
+        runs = run_job(cfg, candidate.cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers, on_point_done)
         isotherm = build_isotherm(runs)
 
         plot_file = None

@@ -17,8 +17,15 @@ dependencies = [
     "mofdb-client",
 ]
 
+[project.optional-dependencies]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+
 [project.scripts]
 llmraspa = "llmraspa.cli:main"
+llmraspa-web = "llmraspa.web.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"llmraspa.web" = ["static/*"]

@@ -6,9 +6,10 @@ import logging
 import os
 import subprocess
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from .parser import parse_run_dir
 from .raspa_input import SimulationConfig, render_input
@@ -52,6 +53,7 @@ def run_job(
     simulate: str,
     raspa_dir: Path | None = None,
     max_workers: int | None = None,
+    on_point_done: Callable[[dict], None] | None = None,
 ) -> list[dict]:
     """Run every pressure in cfg.pressures_pa as an independent RASPA simulation."""
     pressures = cfg.pressures_pa
@@ -60,11 +62,16 @@ def run_job(
 
     # Threads are enough: each worker just waits on a RASPA subprocess.
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(_run_point, cfg.at_pressure(p), cif_text, job_dir / f"p_{p:.10g}", simulate, raspa_dir)
+        futures = {
+            pool.submit(_run_point, cfg.at_pressure(p), cif_text, job_dir / f"p_{p:.10g}", simulate, raspa_dir): p
             for p in pressures
-        ]
-        results = [f.result() for f in futures]
+        }
+        results = []
+        for future in as_completed(futures):
+            results.append(future.result())
+            if on_point_done is not None:
+                on_point_done(results[-1])
+        results.sort(key=lambda r: r["requested_pressure_pa"])
 
     failed = [r for r in results if r["status"] != "success"]
     if failed:
