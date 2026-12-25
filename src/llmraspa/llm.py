@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 class LLMError(RuntimeError):
@@ -12,11 +16,12 @@ class LLMError(RuntimeError):
 
 
 class GeminiClient:
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, max_attempts: int = 5):
         from google import genai
 
         self._client = genai.Client(api_key=api_key)
         self.model = model
+        self.max_attempts = max_attempts
 
     def generate_json(self, prompt: str) -> dict[str, Any]:
         from google.genai import types
@@ -25,11 +30,22 @@ class GeminiClient:
         config = None
         if self.model.startswith("gemini"):
             config = types.GenerateContentConfig(response_mime_type="application/json", temperature=0)
-        try:
-            response = self._client.models.generate_content(model=self.model, contents=prompt, config=config)
-        except Exception as exc:  # network, auth, quota
-            raise LLMError(f"LLM call failed: {exc}") from exc
-        return parse_json_response(response.text or "")
+        from google.genai import errors
+
+        for attempt in range(self.max_attempts):
+            try:
+                response = self._client.models.generate_content(model=self.model, contents=prompt, config=config)
+                return parse_json_response(response.text or "")
+            except errors.APIError as exc:
+                transient = exc.code == 429 or (exc.code or 0) >= 500
+                if not transient or attempt == self.max_attempts - 1:
+                    raise LLMError(f"LLM call failed: {exc}") from exc
+                delay = 2 ** (attempt + 1)
+                log.warning("Gemini returned %s; retrying in %ds (%d/%d)", exc.code, delay, attempt + 1, self.max_attempts - 1)
+                time.sleep(delay)
+            except Exception as exc:  # network errors etc.
+                raise LLMError(f"LLM call failed: {exc}") from exc
+        raise AssertionError("unreachable")
 
 
 def parse_json_response(text: str) -> dict[str, Any]:

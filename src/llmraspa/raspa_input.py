@@ -15,6 +15,10 @@ log = logging.getLogger(__name__)
 DEFAULT_FORCEFIELD = "ExampleMOFsForceField"  # DREIDING/UFF framework + TraPPE CO2, ships with RASPA2
 DEFAULT_MOLECULE_SET = "ExampleDefinitions"
 
+# Users often name the adsorbate model ("TraPPE") rather than a RASPA force-field folder.
+FORCEFIELD_ALIASES = {"trappe": DEFAULT_FORCEFIELD, "trappe-ua": DEFAULT_FORCEFIELD, "uff": DEFAULT_FORCEFIELD,
+                      "dreiding": DEFAULT_FORCEFIELD, "uff+trappe": DEFAULT_FORCEFIELD}
+
 # Common names -> RASPA molecule file names (share/raspa/molecules/<set>/<name>.def)
 MOLECULE_ALIASES = {
     "co2": "CO2", "carbon dioxide": "CO2",
@@ -81,7 +85,9 @@ def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Pa
     if intent.init_cycles is not None:
         cfg.init_cycles = intent.init_cycles
     if intent.forcefield is not None:
-        cfg.forcefield = intent.forcefield
+        cfg.forcefield = FORCEFIELD_ALIASES.get(intent.forcefield.strip().lower(), intent.forcefield)
+        if cfg.forcefield != intent.forcefield:
+            log.info("Using %s for '%s' (it provides TraPPE adsorbate parameters)", cfg.forcefield, intent.forcefield)
     if intent.cutoff_angstrom is not None:
         cfg.cutoff_angstrom = intent.cutoff_angstrom
 

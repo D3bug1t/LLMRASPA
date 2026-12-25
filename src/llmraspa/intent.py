@@ -27,6 +27,11 @@ class PressureSpec(BaseModel):
     max_pa: float | None = Field(None, gt=0)
     spacing: Literal["linear", "log"] = "linear"
 
+    @field_validator("spacing", mode="before")
+    @classmethod
+    def _default_spacing(cls, v):
+        return "linear" if v is None else v
+
     def to_list(self) -> list[float] | None:
         if self.values_pa:
             return [float(p) for p in self.values_pa]
@@ -86,6 +91,11 @@ class DiscoveryFilters(BaseModel):
     sa_m2cm3_max: float | None = None
     limit: int = Field(20, ge=1, le=200)
 
+    @field_validator("limit", mode="before")
+    @classmethod
+    def _default_limit(cls, v):
+        return 20 if v is None else v
+
 
 class Intent(BaseModel):
     simulation: SimulationIntent
@@ -110,7 +120,7 @@ from a user's request. Return ONLY a JSON object with exactly this structure (us
     "helium_void_fraction": number|null,
     "cycles": integer|null,              // production cycles
     "init_cycles": integer|null,         // initialization cycles
-    "forcefield": string|null,           // only if the user names one
+    "forcefield": string|null,           // a RASPA force-field folder name, only if the user names one
     "cutoff_angstrom": number|null,
     "molecule": string|null              // adsorbate, e.g. "CO2", "methane", "N2"
   },
@@ -130,6 +140,8 @@ Rules:
 - Do NOT compute pressure grids yourself. For "10 points up to 1 bar" return n_points=10, max_pa=100000.
   For "0.1, 0.5 and 1 bar" return values_pa=[10000, 50000, 100000]. For "at 1 bar" return values_pa=[100000].
 - All pore sizes are in Angstrom (1 nm = 10 Angstrom).
+- Adsorbate models such as "TraPPE for CO2" describe the molecule, not the framework force field:
+  set "forcefield": "TraPPE" only so the tool can map it; never invent other force-field names.
 - Map qualitative descriptions to filters only when the user uses them:
   "high surface area" -> sa_m2g_min 1500; "high porosity" -> vf_min 0.6;
   "microporous" (pores < 2 nm) -> lcd_max 20; "large pore" -> lcd_min 10.
