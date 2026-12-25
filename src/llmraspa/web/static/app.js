@@ -8,7 +8,7 @@ const EXAMPLES = [
 ];
 const DEFAULTS = { molecule: "CO2", temperature_k: 298, cycles: 25000, init_cycles: 5000 };
 
-let state = { query: "", intent: null, candidates: [], selected: null, jobId: null };
+let state = { query: "", intent: null, candidates: [], selected: null, jobId: null, structure: null, preflightErrors: 0 };
 
 // ---------- helpers ----------
 function el(tag, attrs = {}, ...children) {
@@ -57,6 +57,33 @@ function chip(text, color) {
   return el("span", { class: "chip" }, dot, text);
 }
 
+// ---------- step 1: upload (optional) ----------
+async function onUpload() {
+  const file = $("cif-file").files[0];
+  if (!file) return;
+  showError("");
+  $("upload-status").textContent = `Uploading ${file.name} and computing its helium void fraction with RASPA… (about a minute)`;
+  try {
+    const cif = await file.text();
+    state.structure = await api("/api/structures", { method: "POST", body: JSON.stringify({ filename: file.name, cif }) });
+    renderUpload();
+  } catch (err) {
+    state.structure = null;
+    $("upload-status").textContent = "";
+    showError(`Upload failed: ${err.message}`);
+  } finally {
+    $("cif-file").value = "";
+  }
+}
+function renderUpload() {
+  const s = state.structure;
+  if (!s) { $("upload-status").replaceChildren("Optional. Otherwise MOFs are found in MOFdb."); return; }
+  const remove = el("button", { type: "button", class: "x", "aria-label": "Stop using this structure",
+    onclick: () => { state.structure = null; renderUpload(); } }, "×");
+  $("upload-status").replaceChildren(el("span", { class: "chip" },
+    `Using ${s.name}: ${s.atoms} atoms (${s.elements.join(", ")}), void fraction ${fmt(s.void_fraction, 3)}`, remove));
+}
+
 // ---------- step 1: search ----------
 function renderExamples() {
   $("examples").replaceChildren(...EXAMPLES.map((q) =>
@@ -73,7 +100,7 @@ async function onSearch(event) {
   $("search-btn").disabled = true;
   $("search-hint").textContent = "Reading your request and searching MOFdb…";
   try {
-    const data = await api("/api/search", { method: "POST", body: JSON.stringify({ query }) });
+    const data = await api("/api/search", { method: "POST", body: JSON.stringify({ query, structure_id: state.structure?.id ?? null }) });
     state = { ...state, query, intent: data.intent, candidates: data.candidates, selected: null };
     renderReview(data);
     $("search-hint").textContent = "";
@@ -121,6 +148,7 @@ function renderReview(data) {
   }));
   $("cand-count").textContent = `(${data.candidates.length})`;
   if (!data.candidates.length) showError("No MOFs matched this request. Try loosening the description.");
+  show("preflight", false);
   if (data.candidates.length === 1) select(0);
   else { $("run-btn").disabled = true; $("run-hint").textContent = "Pick a MOF to continue."; }
   show("step-review");
@@ -133,8 +161,48 @@ function select(index) {
     row.classList.toggle("selected", i === index);
     row.querySelector("input").checked = i === index;
   });
-  $("run-btn").disabled = false;
-  $("run-hint").textContent = `Ready to simulate ${state.selected}.`;
+  runPreflight();
+}
+
+let preflightTimer = null;
+function schedulePreflight() { clearTimeout(preflightTimer); preflightTimer = setTimeout(runPreflight, 400); }
+
+const ICON = { ok: "✓", info: "i", warn: "!", error: "✕" };
+async function runPreflight() {
+  if (!state.selected) return;
+  $("run-btn").disabled = true;
+  let intent;
+  try { intent = editedIntent(); } catch (err) { $("run-hint").textContent = err.message; return; }
+  $("run-hint").textContent = "Checking the setup…";
+  try {
+    const res = await api("/api/preflight", { method: "POST",
+      body: JSON.stringify({ intent, mof: state.selected, structure_id: state.structure?.id ?? null }) });
+    const pf = res.preflight;
+    state.preflightErrors = pf.errors;
+    $("checks").replaceChildren(...pf.checks.map((c) => el("li", { class: c.level },
+      el("span", { class: "icon", "aria-label": c.level }, ICON[c.level] ?? "·"),
+      el("div", {}, el("div", { class: "title" }, c.title), c.detail ? el("div", { class: "detail" }, c.detail) : ""))));
+    $("preflight-summary").textContent = pf.errors ? `(${pf.errors} error${pf.errors > 1 ? "s" : ""}, ${pf.warnings} warning${pf.warnings === 1 ? "" : "s"})`
+      : pf.warnings ? `(passed with ${pf.warnings} warning${pf.warnings === 1 ? "" : "s"})` : "(all passed)";
+    $("input-preview").textContent = res.input_preview;
+    show("preflight");
+    show("override-row", pf.errors > 0);
+    $("override").checked = false;
+    updateRunButton();
+  } catch (err) {
+    state.preflightErrors = 1;
+    $("checks").replaceChildren(el("li", { class: "error" }, el("span", { class: "icon" }, "✕"), el("div", { class: "title" }, err.message)));
+    $("preflight-summary").textContent = "";
+    show("preflight");
+    show("override-row", false);
+    $("run-hint").textContent = "Fix the problem above to continue.";
+  }
+}
+function updateRunButton() {
+  const blocked = state.preflightErrors > 0 && !$("override").checked;
+  $("run-btn").disabled = !state.selected || blocked;
+  $("run-hint").textContent = blocked ? "The pre-flight check found errors. Fix them, or tick “Run anyway”."
+    : `Ready to simulate ${state.selected}.`;
 }
 
 function editedIntent() {
@@ -160,7 +228,7 @@ async function onRun() {
   $("run-btn").disabled = true;
   show("step-results", false);
   try {
-    const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ query: state.query, intent, mof: state.selected }) });
+    const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ query: state.query, intent, mof: state.selected, structure_id: state.structure?.id ?? null, force: $("override").checked }) });
     state.jobId = id;
     show("step-progress");
     $("step-progress").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -179,17 +247,23 @@ async function poll(id) {
   const bar = $("progressbar");
   bar.setAttribute("aria-valuemax", job.total);
   bar.setAttribute("aria-valuenow", job.done);
-  bar.classList.toggle("indeterminate", job.status === "queued" || (job.status === "running" && job.done === 0));
-  $("progress-fill").style.width = job.done ? `${(100 * job.done) / job.total}%` : "";
+  const frac = job.fraction || 0;
+  bar.setAttribute("aria-valuemax", 100);
+  bar.setAttribute("aria-valuenow", Math.round(100 * frac));
+  bar.classList.toggle("indeterminate", job.status === "queued" || (job.status === "running" && frac === 0));
+  $("progress-fill").style.width = frac ? `${100 * frac}%` : "";
   $("progress-title").textContent = job.status === "queued" ? "Queued" : `Running RASPA on ${job.framework}`;
+  const eta = job.eta_s == null ? "" : job.eta_s < 60 ? ` · about ${Math.max(5, Math.round(job.eta_s / 5) * 5)} s left` : ` · about ${Math.round(job.eta_s / 60)} min left`;
   $("progress-text").textContent = job.status === "queued"
     ? "Waiting for the previous simulation to finish…"
-    : `${job.done} of ${job.total} pressure point${job.total > 1 ? "s" : ""} finished. Points run in parallel, so they tend to finish together.`;
+    : frac === 0 ? `Starting RASPA (setup and charge equilibration)… ${job.elapsed_s ? `${job.elapsed_s} s` : ""}${job.elapsed_s > 90 ? " · setup is taking unusually long; cancel if the structure may be faulty" : ""}`
+    : `${Math.round(100 * frac)}% of the Monte Carlo cycles done${eta} · ${job.done} of ${job.total} pressure point${job.total > 1 ? "s" : ""} finished`;
 
   if (job.status === "running" || job.status === "queued") { setTimeout(() => poll(id), 1500); return; }
   show("step-progress", false);
   $("run-btn").disabled = false;
   if (job.status === "failed") { showError(`Simulation failed: ${job.error}`); return; }
+  if (job.status === "cancelled") { showError(`Simulation cancelled. ${job.error ?? ""}`); return; }
   renderResults(job);
 }
 
@@ -198,10 +272,19 @@ function renderResults(job) {
   const r = job.result, cfg = r.config;
   $("summary").textContent = `${r.framework} · ${cfg.molecule} at ${cfg.temperature_k} K · ${cfg.cycles.toLocaleString()} cycles after ${cfg.init_cycles.toLocaleString()} · ${cfg.unit_cells.join("×")} unit cells · ${cfg.forcefield} · finished in ${r.elapsed_s} s`;
 
+  const conv = r.convergence || {};
+  const convLabel = { converged: "Converged", noisy: "Noisy averages", unconverged: "Not converged", unknown: "Convergence unknown" };
+  const badges = [el("span", { class: `badge ${conv.status}` }, convLabel[conv.status] ?? conv.status)];
+  const pf = r.preflight || {};
+  if (pf.warnings) badges.push(el("span", { class: "badge noisy" }, `${pf.warnings} pre-flight warning${pf.warnings > 1 ? "s" : ""}`));
+  if (r.benchmark?.mean_abs_percent_diff != null) badges.push(el("span", { class: "badge" }, `Δ vs published: ${fmt(r.benchmark.mean_abs_percent_diff, 0)}%`));
+  $("badges").replaceChildren(...badges);
+
   const notes = [];
+  if (conv.suggested_cycles) notes.push(`To bring every point's 95% confidence interval within ±10%, rerun with about ${conv.suggested_cycles.toLocaleString()} production cycles.`);
   if (cfg.charge_method === "qeq") notes.push(`${r.framework} has no partial charges in its CIF, so they were assigned with RASPA charge equilibration (Qeq). Qeq charges are approximate; results can differ from DFT-derived charges.`);
   if (cfg.charge_method === "none" && ["CO2", "N2", "O2"].includes(cfg.molecule)) notes.push("Framework electrostatics are off, so uptake of this quadrupolar gas is underestimated.");
-  if (cfg.cycles < 5000) notes.push("Short run: averages are noisy. Use 10,000+ production cycles for numbers you want to report.");
+
   const failed = r.runs.filter((x) => x.status !== "success");
   if (failed.length) notes.push(`${failed.length} of ${r.runs.length} points failed. See the table and raspa.log in the job folder.`);
   $("notes").replaceChildren(...notes.map((n) => el("div", { class: "note" }, n)));
@@ -213,21 +296,76 @@ function renderResults(job) {
     el("td", { class: "num" }, fmt(x.loading_excess_mol_kg, 4)),
     el("td", { class: "num" }, fmt(x.loading_absolute_cm3stp_g)),
     el("td", { class: "num" }, fmt(x.enthalpy_kj_mol)),
+    el("td", { title: x.convergence?.message ?? "" }, el("span", { class: `badge ${x.convergence?.status ?? "unknown"}` },
+      x.convergence?.relative_error != null ? `±${(100 * x.convergence.relative_error).toFixed(1)}%` : (x.convergence?.status ?? "?"))),
+    el("td", {}, sparkline(x.running_avg_mol_kg || [])),
     el("td", { class: x.status === "success" ? "status-ok" : "status-bad" }, x.status === "success" ? "✓ success" : "✕ failed"))));
 
   const points = r.isotherm;
   const multi = points.length > 1;
   show("chart-block", multi);
   show("tiles", !multi && r.runs.length === 1);
-  if (multi) { drawChart(points, r); setView("chart"); }
+  const ref = r.benchmark?.reference ?? (r.references || [])[0] ?? null;
+  if (multi) { drawChart(points, r, ref); setView("chart"); }
   else { show("table-view"); renderTiles(r.runs[0]); }
 
+  renderBenchmark(r);
+  $("methods-text").textContent = r.methods || "";
+  $("methods-refs").replaceChildren(...(r.references_cited || []).map((t) => el("li", {}, t)));
+  $("dl-bundle").href = `/api/jobs/${job.id}/bundle.zip`;
   $("dl-json").href = `/api/jobs/${job.id}/files/job.json`;
   $("dl-png").href = `/api/jobs/${job.id}/files/isotherm.png`;
   show("dl-png", Boolean(r.isotherm_file));
   $("jobdir").textContent = `Files: ${r.job_dir}`;
   show("step-results");
   $("step-results").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function sparkline(series) {
+  const NS = "http://www.w3.org/2000/svg", W = 90, H = 22;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("class", "spark");
+  if (series.length < 2) return svg;
+  const xs = series.map((p) => p[0]), ys = series.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), lo = Math.min(...ys), hi = Math.max(...ys);
+  const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.05 || 1;
+  const X = (v) => 2 + ((v - x0) / (x1 - x0 || 1)) * (W - 4);
+  const Y = (v) => H - 2 - ((v - (lo - pad)) / (hi - lo + 2 * pad)) * (H - 4);
+  const line = document.createElementNS(NS, "polyline");
+  line.setAttribute("points", series.map((p) => `${X(p[0])},${Y(p[1])}`).join(" "));
+  line.setAttribute("fill", "none"); line.setAttribute("stroke", "var(--series-1)"); line.setAttribute("stroke-width", "1.5");
+  svg.append(line);
+  const title = document.createElementNS(NS, "title");
+  title.textContent = `Running average: ${fmt(ys[0], 4)} → ${fmt(ys.at(-1), 4)} mol/kg over cycles ${x0}–${x1}`;
+  svg.append(title);
+  return svg;
+}
+
+function renderBenchmark(r) {
+  const box = $("benchmark");
+  const b = r.benchmark, refs = r.references || [];
+  if (!refs.length) {
+    box.replaceChildren(el("h3", {}, "Published data"), el("div", { class: "why" },
+      r.candidate?.source === "upload" ? "No published isotherm is available for an uploaded structure."
+        : `MOFdb has no published ${r.config.molecule} isotherm for ${r.framework} at ${r.config.temperature_k} K to compare against.`));
+    show("benchmark"); return;
+  }
+  const ref = b.reference;
+  const link = ref.doi ? el("a", { href: `https://doi.org/${ref.doi}`, target: "_blank", rel: "noopener" }, ref.doi) : "unknown source";
+  const parts = [el("h3", {}, "Comparison with published simulation")];
+  if (b.mean_abs_percent_diff != null) {
+    parts.push(el("div", {}, el("span", { class: "big" }, `${fmt(b.mean_abs_percent_diff, 0)}%`),
+      ` mean absolute difference over ${b.comparisons.length} pressure${b.comparisons.length > 1 ? "s" : ""} (reference: `, link, ")"));
+  } else {
+    parts.push(el("div", {}, "Reference isotherm shown on the chart; its pressure range doesn't overlap these points (", link, ")."));
+  }
+  const why = [];
+  if (ref.method) why.push(`The reference used ${ref.method}; this run used ${r.config.forcefield} with ${({ qeq: "Qeq charges", cif: "CIF charges", none: "no charges" })[r.config.charge_method]}.`);
+  why.push("Differences of tens of percent are typical between force fields and charge schemes. Large gaps are a cue to check the model, not proof of an error.");
+  if (b.other_references) why.push(`${b.other_references} more matching reference isotherm(s) in job.json.`);
+  parts.push(el("div", { class: "why" }, why.join(" ")));
+  box.replaceChildren(...parts);
+  show("benchmark");
 }
 
 function renderTiles(run) {
@@ -259,11 +397,14 @@ function niceTicks(max, count = 5) {
   return ticks;
 }
 
-function drawChart(points, result) {
+function drawChart(points, result, ref) {
   const NS = "http://www.w3.org/2000/svg";
   const svgEl = (tag, attrs = {}) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
   const W = 760, H = 380, m = { top: 34, right: 24, bottom: 48, left: 64 };
-  const xs = points.map((p) => p.pressure_bar), ys = points.map((p) => p.uptake_mol_kg + (p.uptake_err || 0));
+  const xMaxOurs = Math.max(...points.map((p) => p.pressure_bar));
+  const refPts = ref ? ref.points.filter((p) => p.pressure_bar <= xMaxOurs * 1.05) : [];
+  const xs = points.map((p) => p.pressure_bar).concat(refPts.map((p) => p.pressure_bar));
+  const ys = points.map((p) => p.uptake_mol_kg + (p.uptake_err || 0)).concat(refPts.map((p) => p.uptake_mol_kg));
   const xTicks = niceTicks(Math.max(...xs)), yTicks = niceTicks(Math.max(...ys));
   const xMax = xTicks.at(-1), yMax = yTicks.at(-1);
   const X = (v) => m.left + (v / xMax) * (W - m.left - m.right);
@@ -293,6 +434,14 @@ function drawChart(points, result) {
   yl.textContent = "Absolute loading (mol/kg)";
   svg.append(xl, yl);
 
+  // reference series (published), drawn first so our data sits on top; squares = secondary encoding
+  if (refPts.length) {
+    if (refPts.length > 1) svg.append(svgEl("polyline", { points: refPts.map((p) => `${X(p.pressure_bar)},${Y(p.uptake_mol_kg)}`).join(" "),
+      fill: "none", stroke: "var(--series-2)", "stroke-width": 2, "stroke-dasharray": "6 4", "stroke-linejoin": "round" }));
+    for (const p of refPts) svg.append(svgEl("rect", { x: X(p.pressure_bar) - 4.5, y: Y(p.uptake_mol_kg) - 4.5, width: 9, height: 9, rx: 1.5,
+      fill: "var(--series-2)", stroke: "var(--surface-1)", "stroke-width": 2 }));
+  }
+
   // error bars, line, markers
   for (const p of points) {
     if (!p.uptake_err) continue;
@@ -310,6 +459,14 @@ function drawChart(points, result) {
   const hit = svgEl("rect", { x: m.left, y: m.top, width: W - m.left - m.right, height: H - m.top - m.bottom, fill: "transparent", tabindex: 0 });
   svg.append(cross, halo, hit);
 
+  const refAt = (pb) => {
+    if (!ref) return null;
+    const pts = ref.points;
+    for (let i = 0; i + 1 < pts.length; i++) if (pts[i].pressure_bar <= pb && pb <= pts[i + 1].pressure_bar)
+      return pts[i].uptake_mol_kg + (pb - pts[i].pressure_bar) / ((pts[i + 1].pressure_bar - pts[i].pressure_bar) || 1) * (pts[i + 1].uptake_mol_kg - pts[i].uptake_mol_kg);
+    const hit = pts.find((q) => Math.abs(q.pressure_bar - pb) < 1e-9);
+    return hit ? hit.uptake_mol_kg : null;
+  };
   const tooltip = $("tooltip"), runsByP = new Map(result.runs.map((r) => [r.requested_pressure_pa, r]));
   let focusIndex = -1;
   const showPoint = (i) => {
@@ -322,6 +479,7 @@ function drawChart(points, result) {
     tooltip.replaceChildren(
       el("div", { class: "tt-head" }, `${fmtP(p.pressure_pa)} bar`),
       el("div", { class: "tt-row" }, el("span", {}, el("span", { class: "key" }), "Absolute"), el("strong", {}, `${fmt(p.uptake_mol_kg, 4)} ± ${fmt(p.uptake_err, 4)}`)),
+      ...(refAt(p.pressure_bar) != null ? [el("div", { class: "tt-row" }, el("span", {}, el("span", { class: "key ref" }), "Published"), el("strong", {}, fmt(refAt(p.pressure_bar), 4)))] : []),
       row("Excess", `${fmt(run.loading_excess_mol_kg, 4)} mol/kg`),
       row("ΔH ads", `${fmt(run.enthalpy_kj_mol)} kJ/mol`));
     tooltip.classList.remove("hidden");
@@ -345,13 +503,31 @@ function drawChart(points, result) {
     else return;
     e.preventDefault();
   });
-  $("chart").replaceChildren(svg);
+  const legend = el("div", { class: "legend" });
+  const sw = (color, dashed) => { const s = el("span", { class: "swatch" }); s.style.background = dashed ? `repeating-linear-gradient(90deg, ${color} 0 6px, transparent 6px 10px)` : color; return s; };
+  legend.append(el("span", {}, sw("var(--series-1)"), `This run (${result.config.forcefield})`));
+  if (refPts.length) legend.append(el("span", {}, sw("var(--series-2)", true), `Published${ref.doi ? ` (${ref.doi})` : ""}`));
+  $("chart").replaceChildren(...(refPts.length ? [legend] : []), svg);
 }
 
 // ---------- wiring ----------
 $("search-form").addEventListener("submit", onSearch);
 $("query").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) onSearch(e); });
 $("run-btn").addEventListener("click", onRun);
+$("cif-file").addEventListener("change", onUpload);
+$("cancel-btn").addEventListener("click", async () => {
+  if (!state.jobId) return;
+  $("cancel-btn").disabled = true;
+  try { await api(`/api/jobs/${state.jobId}/cancel`, { method: "POST" }); $("progress-text").textContent = "Cancelling…"; }
+  catch (err) { showError(err.message); } finally { setTimeout(() => { $("cancel-btn").disabled = false; }, 3000); }
+});
+$("override").addEventListener("change", updateRunButton);
+["f-molecule", "f-temp", "f-pressures", "f-cycles", "f-init"].forEach((id) => $(id).addEventListener("input", schedulePreflight));
+$("copy-methods").addEventListener("click", async () => {
+  const refs = [...$("methods-refs").children].map((li, i) => `${i + 1}. ${li.textContent}`).join("\n");
+  await navigator.clipboard.writeText(`${$("methods-text").textContent}\n\nReferences\n${refs}`);
+  $("copy-methods").textContent = "Copied"; setTimeout(() => { $("copy-methods").textContent = "Copy"; }, 1500);
+});
 $("again-btn").addEventListener("click", () => {
   ["step-review", "step-progress", "step-results"].forEach((id) => show(id, false));
   showError(""); $("query").select(); window.scrollTo({ top: 0, behavior: "smooth" });

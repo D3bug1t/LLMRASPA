@@ -57,6 +57,22 @@ def parse_output(text: str) -> dict:
     result["enthalpy_kj_mol"] = float(enthalpy.group(1)) if enthalpy else None
     result["enthalpy_kj_mol_err"] = float(enthalpy.group(2)) if enthalpy else None
 
+    # Block averages of the absolute loading (molecules per box), component 0: used for convergence.
+    section = text.split("Number of molecules:", 1)[1] if "Number of molecules:" in text else ""
+    section = section.split("Average loading absolute", 1)[0]
+    result["blocks"] = [float(b) for b in re.findall(rf"Block\[\s*\d+\]\s+{_NUM}", section)]
+
+    # Running average of the absolute loading (mol/kg) at each progress report.
+    running = []
+    for m in re.finditer(
+        rf"Current cycle:\s+(\d+) out of \d+.*?absolute adsorption:\s+{_NUM} \(avg\.\s+{_NUM}\) \[mol/uc\],\s+{_NUM} \(avg\.\s+{_NUM}\) \[mol/kg\]",
+        text, re.DOTALL,
+    ):
+        running.append([int(m.group(1)), float(m.group(5))])
+    result["running_avg_mol_kg"] = running
+
+    if m := _first(r"^RASPA (\S+)", text, re.MULTILINE):
+        result["raspa_version"] = m.group(1)
     result["finished"] = "Simulation finished" in text
     return result
 

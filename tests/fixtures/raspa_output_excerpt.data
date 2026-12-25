@@ -1,0 +1,101 @@
+Compiler and run-time data
+===========================================================================
+RASPA 2.0.50
+Compiled as a 64-bits application
+Number of cycles: 1500
+Number of initializing cycles: 500
+External temperature: 298 [K]
+External Pressure: 100000 [Pa]
+Component 0 [CO2] (Adsorbate molecule)
+Number of unitcells [a]: 2
+Number of unitcells [b]: 2
+Number of unitcells [c]: 2
+Helium void fraction:    0.75490300
+Framework name: hMOF-6
+Current cycle: 0 out of 1500
+========================================================================================================
+
+Net charge: -2.15244e-14 (F: -2.15244e-14, A: 0, C: 0)
+Current Box:  25.51879  -0.00884   0.01427 [A]   Average Box:  25.51879  -0.00884   0.01427 [A]
+               0.00000  25.51880   0.00742 [A]                  0.00000  25.51880   0.00742 [A]
+               0.00000   0.00000  25.51879 [A]                  0.00000   0.00000  25.51879 [A]
+Box-lengths:   25.51879  25.51880  25.51880 [A] Average:  25.51879  25.51880  25.51880 [A]
+Box-angles:   89.98336  89.96797  90.01984 [degrees] Average:  89.98336  89.96797  90.01984 [degrees]
+Volume: 16618.06273 [A^3] Average Volume: 16618.06273 [A^3]
+
+Loadings per component:
+----------------------------------------------------------------------------------------------------------------------------------------------------
+Component 0 (CO2), current number of integer/fractional/reaction molecules: 7/0/0 (avg.   7.00000), density:  30.77570 (avg.  30.77570) [kg/m^3]
+	absolute adsorption:   0.87500 (avg.   0.87500) [mol/uc],   0.9966706624 (avg.   0.9966706624) [mol/kg],  43.8523131386 (avg.  43.8523131386) [mg/g]
+	                      22.3393520543 (avg.  22.3393520543) [cm^3 STP/g],   15.6778156048 (avg.  15.6778156048) [cm^3 STP/cm^3]
+	excess adsorption:     0.8366759515 (avg.   0.8366759515) [mol/uc],   0.9530175711 (avg.   0.9530175711) [mol/kg],  41.9316295089 (avg.  41.9316295089) [mg/g]
+	                      21.3609127265 (avg.  21.3609127265) [cm^3 STP/g],   14.9911443297 (avg.  14.9911443297) [cm^3 STP/cm^3]
+----------------------------------------------------------------------------------------------------------------------------------------------------
+Degrees of freedom: 35 0 35 0
+Current cycle: 1000 out of 1500
+========================================================================================================
+
+Net charge: -2.15244e-14 (F: -2.15244e-14, A: 0, C: 0)
+Current Box:  25.51879  -0.00884   0.01427 [A]   Average Box:  25.51879  -0.00884   0.01427 [A]
+               0.00000  25.51880   0.00742 [A]                  0.00000  25.51880   0.00742 [A]
+               0.00000   0.00000  25.51879 [A]                  0.00000   0.00000  25.51879 [A]
+Box-lengths:   25.51879  25.51880  25.51880 [A] Average:  25.51879  25.51880  25.51880 [A]
+Box-angles:   89.98336  89.96797  90.01984 [degrees] Average:  89.98336  89.96797  90.01984 [degrees]
+Volume: 16618.06273 [A^3] Average Volume: 16618.06273 [A^3]
+
+Loadings per component:
+----------------------------------------------------------------------------------------------------------------------------------------------------
+Component 0 (CO2), current number of integer/fractional/reaction molecules: 9/0/0 (avg.   7.48252), density:  39.56875 (avg.  32.89710) [kg/m^3]
+	absolute adsorption:   1.12500 (avg.   0.93531) [mol/uc],   1.2814337087 (avg.   1.0653722365) [mol/kg],  56.3815454639 (avg.  46.8750999584) [mg/g]
+	                      28.7220240698 (avg.  23.8792274706) [cm^3 STP/g],   20.1571914919 (avg.  16.7585041930) [cm^3 STP/cm^3]
+	excess adsorption:     1.0866759515 (avg.   0.8969906368) [mol/uc],   1.2377806175 (avg.   1.0217191453) [mol/kg],  54.4608618342 (avg.  44.9544163287) [mg/g]
+	                      27.7435847420 (avg.  22.9007881428) [cm^3 STP/g],   19.4705202168 (avg.  16.0718329178) [cm^3 STP/cm^3]
+----------------------------------------------------------------------------------------------------------------------------------------------------
+Degrees of freedom: 45 0 45 0
+Enthalpy of adsorption:
+=======================
+
+	Total enthalpy of adsorption
+	----------------------------
+	Block[ 0] -1974.96079        [K]
+	Block[ 1] -1989.61384        [K]
+	Block[ 2] -2043.17197        [K]
+	Block[ 3] -1907.07822        [K]
+	Block[ 4] -2012.82669        [K]
+	------------------------------------------------------------------------------
+	Average          -1985.53030 +/-          63.152546 [K]
+	                   -16.50862 +/-           0.525080 [KJ/MOL]
+	Note: Ug should be subtracted from this value
+Number of molecules:
+====================
+
+Component 0 [CO2]
+-------------------------------------------------------------
+	Block[ 0] 7.29667            [-]
+	Block[ 1] 7.10333            [-]
+	Block[ 2] 7.95000            [-]
+	Block[ 3] 7.64000            [-]
+	Block[ 4] 6.80667            [-]
+	------------------------------------------------------------------------------
+	Average loading absolute                              7.3593333333 +/-       0.5560891502 [-]
+	Average loading absolute [molecules/unit cell]        0.9199166667 +/-       0.0695111438 [-]
+	Average loading absolute [mol/kg framework]                  1.0478330897 +/-       0.0791768202 [-]
+	Average loading absolute [milligram/gram framework]         46.1033985464 +/-       3.4836850785 [-]
+	Average loading absolute [cm^3 (STP)/gr framework]          23.4861054597 +/-       1.7746673287 [-]
+	Average loading absolute [cm^3 (STP)/cm^3 framework]        16.4826101392 +/-       1.2454661653 [-]
+
+	Block[ 0] 6.99007            [-]
+	Block[ 1] 6.79674            [-]
+	Block[ 2] 7.64341            [-]
+	Block[ 3] 7.33341            [-]
+	Block[ 4] 6.50007            [-]
+	------------------------------------------------------------------------------
+	Average loading excess                              7.0527409453 +/-       0.5560891502 [-]
+	Average loading excess [molecules/unit cell]        0.8815926182 +/-       0.0695111438 [-]
+	Average loading excess [mol/kg framework]                    1.0041799985 +/-       0.0791768202 [-]
+	Average loading excess [milligram/gram framework]           44.1827149167 +/-       3.4836850785 [-]
+	Average loading excess [cm^3 (STP)/gr framework]            22.5076661319 +/-       1.7746673287 [-]
+	Average loading excess [cm^3 (STP)/cm^3 framework]          15.7959388640 +/-       1.2454661653 [-]
+
+
+Simulation finished,  0 warnings

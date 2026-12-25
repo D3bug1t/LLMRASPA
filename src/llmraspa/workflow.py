@@ -9,14 +9,19 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .analysis import benchmark, convergence, matching_references, overall_convergence
 from .config import Settings
 from .discovery import Candidate, MofDiscovery
+from .forcefield import load_forcefield
 from .intent import Intent, IntentExtractor
 from .llm import GeminiClient
 from .parser import build_isotherm
 from .plotting import plot_isotherm
-from .raspa_input import build_config
+from .preflight import Check, PreflightError, run_preflight, summarize
+from .provenance import write_provenance
+from .raspa_input import SimulationConfig, build_config, render_input
 from .runner import new_job_dir, run_job
+from .structures import StructureStore
 
 log = logging.getLogger(__name__)
 
@@ -27,30 +32,57 @@ class WorkflowEngine:
         llm = GeminiClient(settings.google_api_key, settings.llm_model) if settings.google_api_key else None
         self.extractor = IntentExtractor(llm)
         self.discovery = MofDiscovery()
+        self.structures = StructureStore(settings.work_dir / "structures")
 
     # --- individual stages -------------------------------------------------
 
     def extract(self, query: str) -> Intent:
         return self.extractor.extract(query)
 
-    def candidates(self, intent: Intent) -> list[Candidate]:
-        """MOFs to choose from: the named framework if the user gave one, else a database search."""
+    def candidates(self, intent: Intent, structure_id: str | None = None) -> list[Candidate]:
+        """MOFs to choose from: an uploaded structure, the named framework, or a database search."""
+        if structure_id:
+            return [self.structures.candidate(structure_id)]
         if intent.simulation.framework_name:
             named = self.discovery.by_name(intent.simulation.framework_name)
             return [named] if named else []
         return self.discovery.search(intent.discovery, molecule=intent.simulation.molecule)
 
+    def resolve(self, name: str, structure_id: str | None = None) -> Candidate | None:
+        return self.structures.candidate(structure_id) if structure_id else self.discovery.by_name(name)
+
+    def prepare(self, intent: Intent, candidate: Candidate) -> tuple[SimulationConfig, list[Check]]:
+        """Build the RASPA configuration and run the pre-flight checks on it."""
+        cfg = build_config(intent.simulation, candidate, self.settings.raspa_share)
+        checks = run_preflight(cfg, candidate, self.settings.raspa_share, intent.simulation.forcefield)
+        return cfg, checks
+
+    def preview(self, intent: Intent, candidate: Candidate) -> dict:
+        cfg, checks = self.prepare(intent, candidate)
+        return {"preflight": summarize(checks), "config": cfg.to_dict(),
+                "input_preview": render_input(cfg.at_pressure(cfg.pressures_pa[0]))}
+
     def simulate(
         self, intent: Intent, candidate: Candidate, query: str = "",
-        on_point_done: Callable[[dict], Any] | None = None,
+        on_point_done: Callable[[dict], Any] | None = None, force: bool = False,
+        on_start: Callable[[Path, SimulationConfig], Any] | None = None,
+        cancel: Any = None,
     ) -> dict:
         s = self.settings
-        cfg = build_config(intent.simulation, candidate, s.raspa_share)
+        cfg, checks = self.prepare(intent, candidate)
+        if any(c.level == "error" for c in checks) and not force:
+            raise PreflightError(checks)
         job_dir = new_job_dir(s.runs_dir, candidate.name)
         started = time.time()
+        if on_start is not None:
+            on_start(job_dir, cfg)
 
-        runs = run_job(cfg, candidate.cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers, on_point_done)
+        runs = run_job(cfg, candidate.cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers, on_point_done, cancel)
+        for run in runs:
+            run["convergence"] = convergence(run, cfg.cycles)
         isotherm = build_isotherm(runs)
+        references = matching_references(candidate.references, cfg.molecule, cfg.temperature_k)
+        comparison = benchmark(isotherm, references)
 
         plot_file = None
         if len(isotherm) > 1:
@@ -66,23 +98,33 @@ class WorkflowEngine:
             "isotherm_file": str(plot_file) if plot_file else None,
             "job_dir": str(job_dir),
             "elapsed_s": round(time.time() - started, 1),
+            "preflight": summarize(checks),
+            "convergence": overall_convergence([r["convergence"] for r in runs]),
+            "references": references,
+            "benchmark": comparison,
         }
+        ff = load_forcefield(s.raspa_share, cfg.forcefield)
+        result.update(write_provenance(job_dir, cfg, candidate, ff, s.raspa_share, runs, {
+            "query": query, "llm_model": s.llm_model if s.google_api_key else None,
+            "intent": intent.model_dump(), "preflight_overridden": force and any(c.level == "error" for c in checks),
+        }))
         manifest = {"query": query, "intent": intent.model_dump(), **result}
         (job_dir / "job.json").write_text(json.dumps(manifest, indent=2))
         return result
 
     # --- front ends --------------------------------------------------------
 
-    def run_interactive(self, query: str, choose: Callable[[list[Candidate]], Candidate | None]) -> dict | None:
+    def run_interactive(self, query: str, choose: Callable[[list[Candidate]], Candidate | None],
+                        structure_id: str | None = None, force: bool = False) -> dict | None:
         intent = self.extract(query)
-        found = self.candidates(intent)
+        found = self.candidates(intent, structure_id)
         if not found:
             log.error("No MOFs found for this request.")
             return None
         chosen = choose(found)
         if chosen is None:
             return None
-        return self.simulate(intent, chosen, query)
+        return self.simulate(intent, chosen, query, force=force)
 
     def run_api(self, query: str, state: dict | None = None) -> dict:
         """Two-step, stateless protocol used by the web backend.

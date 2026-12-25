@@ -10,11 +10,13 @@ and LLM-RASPA will
 
 1. **Extract intent** with an LLM (Gemini) into a validated schema: simulation conditions plus MOF search filters. The model only extracts; derived values such as the pressure grid are computed in code.
 2. **Find candidate MOFs** in [MOFdb](https://mof.tech.northwestern.edu/) by void fraction, pore diameters and surface area, skipping frameworks whose pores are narrower than the adsorbate.
-3. **Build and run RASPA** GCMC simulations, one isolated directory per pressure point, in parallel. The supercell is sized from the CIF for the cutoff, the helium void fraction comes from MOFdb, and CIF partial charges are used when present.
-4. **Parse the results** (absolute/excess loading in mol/kg and cm³(STP)/g, heat of adsorption) and plot the isotherm.
+3. **Check the setup before running** (pre-flight): every framework atom label maps to its element's force-field parameters, the adsorbate model exists, charges are present or assigned, the supercell satisfies the minimum-image rule for the cutoff, and no atoms overlap.
+4. **Build and run RASPA** GCMC simulations, one isolated directory per pressure point, in parallel. The supercell is sized from the CIF, the helium void fraction comes from MOFdb (or is computed by RASPA for uploaded structures), and charges come from the CIF or from RASPA's charge equilibration (Qeq) for CO2/N2/O2.
+5. **Judge the results**: loadings in mol/kg and cm³(STP)/g with 95% confidence intervals, heat of adsorption, a convergence verdict per point (block-average error and drift test) with a suggested cycle count, and a comparison against the published isotherm MOFdb stores for that MOF.
+6. **Make it reproducible**: a methods paragraph with references generated from the run itself (force-field sources are read from the force-field files), `provenance.json` with versions and checksums, and a zip bundle with every input and output.
 
 ```
-request ──► LLM intent ──► MOFdb search ──► pick MOF ──► RASPA × N pressures ──► parse ──► isotherm
+request ──► LLM intent ──► MOF search / your CIF ──► pre-flight ──► RASPA × N pressures ──► convergence + benchmark ──► methods + bundle
 ```
 
 ## Setup
@@ -39,7 +41,7 @@ pip install -e ".[web]"
 llmraspa-web            # then open http://127.0.0.1:8000
 ```
 
-Type a request, check (and edit) the parameters the model extracted, pick a MOF from the candidate table, and watch the pressure points finish. Results show as an interactive isotherm chart (or summary tiles for a single pressure) with a table view, plus downloads for `job.json` and the plot. Simulations queue and run one at a time.
+Type a request (optionally upload your own CIF), check and edit the parameters the model extracted, pick a MOF, and read the pre-flight checklist and the exact RASPA input before running. Errors block the run unless you explicitly override them. Progress follows RASPA's cycle counter with a time estimate, and jobs can be cancelled. Results show the isotherm (with the published isotherm overlaid when MOFdb has one), per-point convergence badges and running-average sparklines, the methods paragraph, and downloads for the reproducibility bundle, `job.json` and the plot. Simulations queue and run one at a time.
 
 ### Command line
 
@@ -55,6 +57,13 @@ One request:
 llmraspa "GCMC of CO2 at 298 K and 1 bar on a high porosity MOF, 2000 cycles"
 ```
 
+Your own structure, and running despite pre-flight errors:
+
+```bash
+llmraspa --cif my_mof.cif "CO2 at 298 K, 5 points up to 1 bar, 5000 cycles"
+llmraspa --force "..."
+```
+
 Skip the LLM and simulate a named MOF directly:
 
 ```bash
@@ -68,7 +77,16 @@ python -m llmraspa.backend "<request>"                    # -> {"status": "await
 python -m llmraspa.backend "<request>" "<base64(state + selected_mof)>"
 ```
 
-Each run writes `runs/<timestamp>_<mof>_<id>/` containing one folder per pressure (input, CIF, RASPA output, log), `job.json` with the request, intent, configuration and results, and `isotherm.png`.
+Each run writes `runs/<timestamp>_<mof>_<id>/` containing one folder per pressure (input, CIF, RASPA output, log), `job.json` (request, intent, configuration, pre-flight, results, convergence, benchmark), `METHODS.md`, `provenance.json`, and `isotherm.png`.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The tests cover force-field label matching (including the bare-`C` label collision that once gave every framework carbon alkane parameters), pre-flight checks, output parsing, convergence and drift detection, benchmarking, and pressure grids. They need neither RASPA nor network access.
 
 ## Layout
 
@@ -77,10 +95,15 @@ src/llmraspa/
   intent.py       LLM prompt, Pydantic schemas, pressure-grid computation
   llm.py          Gemini client wrapper (JSON output)
   discovery.py    MOFdb search
-  cif.py          cell geometry -> supercell size; partial-charge detection
-  raspa_input.py  defaults, validation against the RASPA install, input rendering
-  runner.py       parallel RASPA execution
-  parser.py       RASPA output parsing, isotherm assembly
+  cif.py          CIF cell and atoms, supercell size, overlap detection
+  forcefield.py   reads RASPA force-field files and reproduces RASPA's label matching
+  preflight.py    setup checks run before every simulation
+  raspa_input.py  defaults, charge-method choice, input rendering
+  runner.py       parallel RASPA execution, live progress, cancellation
+  parser.py       RASPA output parsing (loadings, blocks, running averages), isotherm assembly
+  analysis.py     convergence verdicts, published-isotherm matching and comparison
+  provenance.py   methods paragraph, provenance.json, reproducibility bundle
+  structures.py   uploaded CIFs and their helium void fraction
   plotting.py     isotherm plot
   workflow.py     the pipeline (CLI and API front ends share it)
   cli.py, backend.py
@@ -90,6 +113,7 @@ examples/
 
 ## Defaults and caveats
 
-- Force field `ExampleMOFsForceField` (DREIDING/UFF framework, TraPPE CO2) and molecule set `ExampleDefinitions`, both shipped with RASPA2. Override with the request or `SimulationIntent`.
-- MOFdb hypothetical MOFs (hMOF) carry no partial charges, so framework electrostatics are off for them; CO2 uptakes are then underestimated relative to charged models.
-- Default run length is 25,000 cycles after 5,000 initialization cycles. Shorter runs are fine for testing but give noisy averages.
+- Force field `ExampleMOFsForceField` and molecule set `ExampleDefinitions`, both shipped with RASPA2: DREIDING for most framework atoms, UFF for metals, and literature adsorbate models (CO2: Garcia-Sanchez et al. 2009, not TraPPE; RASPA2 ships no TraPPE folder). The pre-flight check and the methods paragraph name the models actually used.
+- Framework atom labels are kept as written in the CIF (`RemoveAtomNumberCodeFromLabel no`). Stripping them turns `C12` into `C`, which this force field defines as a united-atom alkane carbon.
+- MOFdb hypothetical MOFs (hMOF) carry no partial charges; for CO2/N2/O2 the tool assigns them with RASPA's Qeq, which is approximate. Expect differences of tens of percent from published values computed with other charge schemes; the benchmark panel shows the gap and the reference's method.
+- Default run length is 25,000 cycles after 5,000 initialization cycles. The convergence check tells you when shorter runs are not enough.

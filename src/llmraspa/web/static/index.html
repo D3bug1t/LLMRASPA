@@ -26,6 +26,11 @@
       <label for="query" class="sr-only">Simulation request</label>
       <textarea id="query" rows="3" placeholder="e.g. CO2 adsorption isotherm at 298 K on a high surface area MOF, 5 points up to 1 bar, 2000 cycles after 500 initialization cycles"></textarea>
       <div class="examples" id="examples" aria-label="Example requests"></div>
+      <div class="upload-row">
+        <label class="button" for="cif-file">Use my own CIF…</label>
+        <input type="file" id="cif-file" accept=".cif" class="sr-only">
+        <span id="upload-status" class="hint">Optional. Otherwise MOFs are found in MOFdb.</span>
+      </div>
       <div class="actions">
         <button type="submit" class="primary" id="search-btn">Find MOFs</button>
         <span class="hint" id="search-hint"></span>
@@ -65,6 +70,15 @@
         </div>
       </div>
     </div>
+    <div class="preflight hidden" id="preflight">
+      <h3>Pre-flight check <span class="muted" id="preflight-summary"></span></h3>
+      <ul class="checks" id="checks"></ul>
+      <details class="input-preview">
+        <summary>Show the RASPA input that will run</summary>
+        <pre id="input-preview"></pre>
+      </details>
+      <label class="override hidden" id="override-row"><input type="checkbox" id="override"> Run anyway despite the errors above (not recommended)</label>
+    </div>
     <div class="actions">
       <button class="primary" id="run-btn" disabled>Run simulation</button>
       <span class="hint" id="run-hint">Pick a MOF to continue.</span>
@@ -76,12 +90,14 @@
     <h2><span class="step">3</span><span id="progress-title">Running RASPA</span></h2>
     <div class="progress" role="progressbar" aria-valuemin="0" id="progressbar"><div id="progress-fill"></div></div>
     <p class="muted" id="progress-text"></p>
+    <div class="actions"><button id="cancel-btn" type="button">Cancel simulation</button></div>
   </section>
 
   <!-- 4. Results -->
   <section class="card hidden" id="step-results">
     <h2><span class="step">4</span>Results</h2>
     <p class="summary" id="summary"></p>
+    <div class="badges" id="badges"></div>
     <div class="notes" id="notes"></div>
     <div class="tiles hidden" id="tiles"></div>
     <div id="chart-block" class="hidden">
@@ -96,11 +112,18 @@
     </div>
     <div class="table-wrap" id="table-view">
       <table class="results">
-        <thead><tr><th class="num">P (bar)</th><th class="num">Absolute (mol/kg)</th><th class="num">±</th><th class="num">Excess (mol/kg)</th><th class="num">cm³(STP)/g</th><th class="num">ΔH (kJ/mol)</th><th>Status</th></tr></thead>
+        <thead><tr><th class="num">P (bar)</th><th class="num">Absolute (mol/kg)</th><th class="num" title="95% confidence interval reported by RASPA">± (95% CI)</th><th class="num">Excess (mol/kg)</th><th class="num">cm³(STP)/g</th><th class="num">ΔH (kJ/mol)</th><th>Convergence</th><th title="Running average of the absolute loading during production">Running avg.</th><th>Status</th></tr></thead>
         <tbody id="results-body"></tbody>
       </table>
     </div>
+    <div class="benchmark hidden" id="benchmark"></div>
+    <div class="methods" id="methods-card">
+      <div class="methods-head"><h3>Methods paragraph</h3><button id="copy-methods" type="button">Copy</button></div>
+      <p id="methods-text"></p>
+      <ol class="refs" id="methods-refs"></ol>
+    </div>
     <div class="actions">
+      <a class="button primary-outline" id="dl-bundle" download>Download reproducibility bundle (.zip)</a>
       <a class="button" id="dl-json" download>Download job.json</a>
       <a class="button hidden" id="dl-png" download>Download plot (PNG)</a>
       <button id="again-btn">New request</button>

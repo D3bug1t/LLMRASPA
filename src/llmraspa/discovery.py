@@ -28,10 +28,15 @@ class Candidate:
     sa_m2g: float | None
     sa_m2cm3: float | None
     cif: str = field(repr=False, default="")
+    source: str = "MOFdb"
+    void_fraction_source: str = "MOFdb"
+    references: list = field(repr=False, default_factory=list)  # published isotherms from MOFdb
+    url: str | None = None
 
     def summary(self) -> dict:
         d = asdict(self)
         d.pop("cif")
+        d.pop("references")
         return d
 
 
@@ -45,7 +50,35 @@ def _to_candidate(mof) -> Candidate:
         sa_m2g=mof.surface_area_m2g,
         sa_m2cm3=mof.surface_area_m2cm3,
         cif=mof.cif or "",
+        references=[_reference(iso) for iso in (getattr(mof, "isotherms", None) or [])],
+        url=getattr(mof, "url", None),
     )
+
+
+def _plain(obj):
+    if isinstance(obj, list):
+        return [_plain(x) for x in obj]
+    if hasattr(obj, "__dict__"):
+        return {k: _plain(v) for k, v in vars(obj).items() if k != "json_repr"}
+    return obj
+
+
+def _reference(iso) -> dict:
+    """A published isotherm stored in MOFdb, reduced to plain data."""
+    d = _plain(iso)
+    return {
+        "doi": d.get("DOI"),
+        "temperature_k": d.get("temperature"),
+        "adsorbates": [a.get("formula") or a.get("name") for a in d.get("adsorbates", [])],
+        "adsorption_units": d.get("adsorptionUnits"),
+        "pressure_units": d.get("pressureUnits"),
+        "points": [
+            {"pressure": p.get("pressure"),
+             "loadings": [s.get("adsorption") for s in (p.get("species_data") or [])]}
+            for p in d.get("isotherm_data", [])
+        ],
+        "raspa_input": d.get("simin"),
+    }
 
 
 def _fetch(**kwargs) -> Iterator:

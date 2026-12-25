@@ -12,13 +12,14 @@ from .intent import SimulationIntent
 
 log = logging.getLogger(__name__)
 
-DEFAULT_FORCEFIELD = "ExampleMOFsForceField"  # DREIDING/UFF framework + TraPPE CO2, ships with RASPA2
+DEFAULT_FORCEFIELD = "ExampleMOFsForceField"  # DREIDING/UFF framework + literature adsorbate models; ships with RASPA2
 DEFAULT_MOLECULE_SET = "ExampleDefinitions"
 
 # Adsorbates whose RASPA models carry partial charges (quadrupoles); these need framework charges.
 CHARGED_MOLECULES = {"CO2", "N2", "O2"}
 
-# Users often name the adsorbate model ("TraPPE") rather than a RASPA force-field folder.
+# Users often name an adsorbate model ("TraPPE") rather than a RASPA force-field folder. RASPA2 ships no
+# TraPPE folder, so these map to the default; the pre-flight check tells the user which model was used.
 FORCEFIELD_ALIASES = {"trappe": DEFAULT_FORCEFIELD, "trappe-ua": DEFAULT_FORCEFIELD, "uff": DEFAULT_FORCEFIELD,
                       "dreiding": DEFAULT_FORCEFIELD, "uff+trappe": DEFAULT_FORCEFIELD}
 
@@ -43,12 +44,13 @@ class SimulationConfig:
     pressures_pa: list[float] = field(default_factory=lambda: [100000.0])
     cycles: int = 25000
     init_cycles: int = 5000
-    print_every: int = 1000
+    print_every: int = 0  # 0 = automatic (about 25 progress reports per run)
     forcefield: str = DEFAULT_FORCEFIELD
     molecule_set: str = DEFAULT_MOLECULE_SET
     cutoff_angstrom: float = 12.0
     unit_cells: list[int] = field(default_factory=lambda: [2, 2, 2])
     helium_void_fraction: float | None = None
+    helium_void_fraction_source: str = ""
     # "cif": partial charges from the CIF; "qeq": RASPA charge equilibration; "none": no electrostatics
     charge_method: str = "none"
 
@@ -91,7 +93,7 @@ def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Pa
     if intent.forcefield is not None:
         cfg.forcefield = FORCEFIELD_ALIASES.get(intent.forcefield.strip().lower(), intent.forcefield)
         if cfg.forcefield != intent.forcefield:
-            log.info("Using %s for '%s' (it provides TraPPE adsorbate parameters)", cfg.forcefield, intent.forcefield)
+            log.info("No force-field folder named '%s'; using %s", intent.forcefield, cfg.forcefield)
     if intent.cutoff_angstrom is not None:
         cfg.cutoff_angstrom = intent.cutoff_angstrom
 
@@ -105,7 +107,10 @@ def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Pa
         cfg.unit_cells = parse_cell(candidate.cif).unit_cells_for_cutoff(cfg.cutoff_angstrom)
 
     # Helium void fraction is needed for excess loadings; take it from the user or from MOFdb.
-    cfg.helium_void_fraction = intent.helium_void_fraction or candidate.void_fraction
+    if intent.helium_void_fraction is not None:
+        cfg.helium_void_fraction, cfg.helium_void_fraction_source = intent.helium_void_fraction, "from your request"
+    elif candidate.void_fraction is not None:
+        cfg.helium_void_fraction, cfg.helium_void_fraction_source = candidate.void_fraction, candidate.void_fraction_source
     if cfg.helium_void_fraction is None:
         log.warning("No helium void fraction known for %s: excess loadings will be unreliable.", candidate.name)
 
@@ -124,7 +129,7 @@ def render_input(cfg: SimulationConfig) -> str:
         f"SimulationType                MonteCarlo",
         f"NumberOfCycles                {cfg.cycles}",
         f"NumberOfInitializationCycles  {cfg.init_cycles}",
-        f"PrintEvery                    {cfg.print_every}",
+        f"PrintEvery                    {cfg.print_every or max(cfg.cycles // 25, 1)}",
         f"RestartFile                   no",
         "",
         f"Forcefield                    {cfg.forcefield}",
