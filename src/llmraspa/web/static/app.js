@@ -199,7 +199,8 @@ function renderResults(job) {
   $("summary").textContent = `${r.framework} · ${cfg.molecule} at ${cfg.temperature_k} K · ${cfg.cycles.toLocaleString()} cycles after ${cfg.init_cycles.toLocaleString()} · ${cfg.unit_cells.join("×")} unit cells · ${cfg.forcefield} · finished in ${r.elapsed_s} s`;
 
   const notes = [];
-  if (!cfg.use_cif_charges) notes.push(`${r.framework} has no partial charges in its CIF, so framework electrostatics are off. Uptake of polar or quadrupolar gases such as CO2 is underestimated.`);
+  if (cfg.charge_method === "qeq") notes.push(`${r.framework} has no partial charges in its CIF, so they were assigned with RASPA charge equilibration (Qeq). Qeq charges are approximate; results can differ from DFT-derived charges.`);
+  if (cfg.charge_method === "none" && ["CO2", "N2", "O2"].includes(cfg.molecule)) notes.push("Framework electrostatics are off, so uptake of this quadrupolar gas is underestimated.");
   if (cfg.cycles < 5000) notes.push("Short run: averages are noisy. Use 10,000+ production cycles for numbers you want to report.");
   const failed = r.runs.filter((x) => x.status !== "success");
   if (failed.length) notes.push(`${failed.length} of ${r.runs.length} points failed. See the table and raspa.log in the job folder.`);

@@ -15,6 +15,9 @@ log = logging.getLogger(__name__)
 DEFAULT_FORCEFIELD = "ExampleMOFsForceField"  # DREIDING/UFF framework + TraPPE CO2, ships with RASPA2
 DEFAULT_MOLECULE_SET = "ExampleDefinitions"
 
+# Adsorbates whose RASPA models carry partial charges (quadrupoles); these need framework charges.
+CHARGED_MOLECULES = {"CO2", "N2", "O2"}
+
 # Users often name the adsorbate model ("TraPPE") rather than a RASPA force-field folder.
 FORCEFIELD_ALIASES = {"trappe": DEFAULT_FORCEFIELD, "trappe-ua": DEFAULT_FORCEFIELD, "uff": DEFAULT_FORCEFIELD,
                       "dreiding": DEFAULT_FORCEFIELD, "uff+trappe": DEFAULT_FORCEFIELD}
@@ -46,7 +49,8 @@ class SimulationConfig:
     cutoff_angstrom: float = 12.0
     unit_cells: list[int] = field(default_factory=lambda: [2, 2, 2])
     helium_void_fraction: float | None = None
-    use_cif_charges: bool = False
+    # "cif": partial charges from the CIF; "qeq": RASPA charge equilibration; "none": no electrostatics
+    charge_method: str = "none"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -105,9 +109,13 @@ def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Pa
     if cfg.helium_void_fraction is None:
         log.warning("No helium void fraction known for %s: excess loadings will be unreliable.", candidate.name)
 
-    cfg.use_cif_charges = has_partial_charges(candidate.cif)
-    if not cfg.use_cif_charges:
-        log.info("%s has no partial charges in its CIF: framework electrostatics are off.", candidate.name)
+    if has_partial_charges(candidate.cif):
+        cfg.charge_method = "cif"
+    elif cfg.molecule in CHARGED_MOLECULES:
+        cfg.charge_method = "qeq"
+        log.info("%s has no partial charges in its CIF: assigning them with RASPA charge equilibration (Qeq).", candidate.name)
+    else:
+        cfg.charge_method = "none"
     return cfg
 
 
@@ -121,10 +129,13 @@ def render_input(cfg: SimulationConfig) -> str:
         "",
         f"Forcefield                    {cfg.forcefield}",
         f"CutOff                        {cfg.cutoff_angstrom}",
-        f"ChargeMethod                  Ewald",
+        f"ChargeMethod                  {'None' if cfg.charge_method == 'none' else 'Ewald'}",
         f"EwaldPrecision                1e-6",
-        f"UseChargesFromCIFFile         {'yes' if cfg.use_cif_charges else 'no'}",
-        f"RemoveAtomNumberCodeFromLabel yes",
+        f"UseChargesFromCIFFile         {'yes' if cfg.charge_method == 'cif' else 'no'}",
+        *([f"ChargeFromChargeEquilibration yes", f"ChargeEquilibrationPeriodic   yes"] if cfg.charge_method == "qeq" else []),
+        # Keep labels like "C18": stripping them to "C" collides with the force field's exact "C"
+        # (a united-atom alkane carbon), silently giving framework carbons the wrong parameters.
+        f"RemoveAtomNumberCodeFromLabel no",
         "",
         f"Framework 0",
         f"FrameworkName                 {cfg.framework_name}",
