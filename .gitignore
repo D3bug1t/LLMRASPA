@@ -1,43 +1,29 @@
-.env
-**/.env# Environment files
+# Secrets
 .env
 **/.env
+*.env
+!.env.example
 
-# macOS
-.DS_Store
-
-# Python cache/build
+# Python
 __pycache__/
 *.py[cod]
-*.pyo
-*.pyd
-*.so
 *.egg-info/
-.pytest_cache/
-.ipynb_checkpoints/
-
-# Local Python/Conda environments
+build/
+dist/
 .venv/
 venv/
-env/
-WEEK1/raspa_env/
+.ipynb_checkpoints/
 
-# RASPA simulation outputs (generated)
-# WEEK1/Movies/
-# WEEK1/Output/
-# WEEK1/Restart/
-# WEEK1/VTK/
-# WEEK1/Plots/
+# Simulation outputs (generated)
+runs/
+Plots/
+Output/
+Movies/
+VTK/
+Restart/
 
-# Runtime logs
-# *.log
-# WEEK1/raspa_log.jsonWEEK1/node_modules/
-WEEK1/Output/
-WEEK1/Plots/
-WEEK1/.codex
-WEEK1/nano
-WEEK1/node_modules/
-WEEK1/Output/
-WEEK1/Plots/
-WEEK1/.codex
-WEEK1/nano
+# Frontend
+node_modules/
+
+# OS
+.DS_Store

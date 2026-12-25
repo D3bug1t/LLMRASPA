@@ -1,0 +1,142 @@
+"""Build validated RASPA simulation.input files."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+
+from .cif import has_partial_charges, parse_cell
+from .discovery import Candidate
+from .intent import SimulationIntent
+
+log = logging.getLogger(__name__)
+
+DEFAULT_FORCEFIELD = "ExampleMOFsForceField"  # DREIDING/UFF framework + TraPPE CO2, ships with RASPA2
+DEFAULT_MOLECULE_SET = "ExampleDefinitions"
+
+# Common names -> RASPA molecule file names (share/raspa/molecules/<set>/<name>.def)
+MOLECULE_ALIASES = {
+    "co2": "CO2", "carbon dioxide": "CO2",
+    "ch4": "methane", "methane": "methane",
+    "n2": "N2", "nitrogen": "N2",
+    "o2": "O2", "oxygen": "O2",
+    "ar": "argon", "argon": "argon",
+    "he": "helium", "helium": "helium",
+    "c2h6": "ethane", "ethane": "ethane",
+    "c3h8": "propane", "propane": "propane",
+}
+
+
+@dataclass
+class SimulationConfig:
+    framework_name: str
+    molecule: str = "CO2"
+    temperature_k: float = 298.0
+    pressures_pa: list[float] = field(default_factory=lambda: [100000.0])
+    cycles: int = 25000
+    init_cycles: int = 5000
+    print_every: int = 1000
+    forcefield: str = DEFAULT_FORCEFIELD
+    molecule_set: str = DEFAULT_MOLECULE_SET
+    cutoff_angstrom: float = 12.0
+    unit_cells: list[int] = field(default_factory=lambda: [2, 2, 2])
+    helium_void_fraction: float | None = None
+    use_cif_charges: bool = False
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def at_pressure(self, pressure_pa: float) -> "SimulationConfig":
+        return replace(self, pressures_pa=[pressure_pa])
+
+
+def resolve_molecule(name: str, raspa_share: Path, molecule_set: str) -> str:
+    available = {p.stem for p in (raspa_share / "molecules" / molecule_set).glob("*.def")}
+    canonical = MOLECULE_ALIASES.get(name.strip().lower(), name.strip())
+    if canonical in available:
+        return canonical
+    by_lower = {a.lower(): a for a in available}
+    if canonical.lower() in by_lower:
+        return by_lower[canonical.lower()]
+    raise ValueError(f"Molecule '{name}' is not defined in {molecule_set}. Available: {', '.join(sorted(available))}")
+
+
+def validate_forcefield(name: str, raspa_share: Path) -> None:
+    ff_dir = raspa_share / "forcefield"
+    if not (ff_dir / name).is_dir():
+        available = sorted(p.name for p in ff_dir.iterdir() if p.is_dir())
+        raise ValueError(f"Force field '{name}' not found in {ff_dir}. Available: {', '.join(available)}")
+
+
+def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Path) -> SimulationConfig:
+    """Merge the user's intent with defaults and with properties of the chosen framework."""
+    cfg = SimulationConfig(framework_name=candidate.name)
+    if intent.temperature_k is not None:
+        cfg.temperature_k = intent.temperature_k
+    if intent.pressure is not None and (pressures := intent.pressure.to_list()):
+        cfg.pressures_pa = pressures
+    if intent.cycles is not None:
+        cfg.cycles = intent.cycles
+    if intent.init_cycles is not None:
+        cfg.init_cycles = intent.init_cycles
+    if intent.forcefield is not None:
+        cfg.forcefield = intent.forcefield
+    if intent.cutoff_angstrom is not None:
+        cfg.cutoff_angstrom = intent.cutoff_angstrom
+
+    validate_forcefield(cfg.forcefield, raspa_share)
+    cfg.molecule = resolve_molecule(intent.molecule or cfg.molecule, raspa_share, cfg.molecule_set)
+
+    # Supercell large enough for the cutoff, unless the user fixed it.
+    if intent.unit_cells is not None:
+        cfg.unit_cells = intent.unit_cells
+    else:
+        cfg.unit_cells = parse_cell(candidate.cif).unit_cells_for_cutoff(cfg.cutoff_angstrom)
+
+    # Helium void fraction is needed for excess loadings; take it from the user or from MOFdb.
+    cfg.helium_void_fraction = intent.helium_void_fraction or candidate.void_fraction
+    if cfg.helium_void_fraction is None:
+        log.warning("No helium void fraction known for %s: excess loadings will be unreliable.", candidate.name)
+
+    cfg.use_cif_charges = has_partial_charges(candidate.cif)
+    if not cfg.use_cif_charges:
+        log.info("%s has no partial charges in its CIF: framework electrostatics are off.", candidate.name)
+    return cfg
+
+
+def render_input(cfg: SimulationConfig) -> str:
+    lines = [
+        f"SimulationType                MonteCarlo",
+        f"NumberOfCycles                {cfg.cycles}",
+        f"NumberOfInitializationCycles  {cfg.init_cycles}",
+        f"PrintEvery                    {cfg.print_every}",
+        f"RestartFile                   no",
+        "",
+        f"Forcefield                    {cfg.forcefield}",
+        f"CutOff                        {cfg.cutoff_angstrom}",
+        f"ChargeMethod                  Ewald",
+        f"EwaldPrecision                1e-6",
+        f"UseChargesFromCIFFile         {'yes' if cfg.use_cif_charges else 'no'}",
+        f"RemoveAtomNumberCodeFromLabel yes",
+        "",
+        f"Framework 0",
+        f"FrameworkName                 {cfg.framework_name}",
+        f"UnitCells                     {' '.join(str(n) for n in cfg.unit_cells)}",
+    ]
+    if cfg.helium_void_fraction is not None:
+        lines.append(f"HeliumVoidFraction            {cfg.helium_void_fraction}")
+    lines += [
+        f"ExternalTemperature           {cfg.temperature_k}",
+        f"ExternalPressure              {' '.join(f'{p:.10g}' for p in cfg.pressures_pa)}",
+        "",
+        f"Component 0 MoleculeName             {cfg.molecule}",
+        f"            MoleculeDefinition       {cfg.molecule_set}",
+        f"            TranslationProbability   0.5",
+        f"            ReinsertionProbability   0.5",
+        f"            SwapProbability          1.0",
+        f"            CreateNumberOfMolecules  0",
+    ]
+    if cfg.molecule not in {"methane", "argon", "helium"}:  # rotation is meaningless for single-site molecules
+        lines.insert(-3, f"            RotationProbability      0.5")
+    return "\n".join(lines) + "\n"
