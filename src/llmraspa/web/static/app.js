@@ -41,8 +41,10 @@ function showError(message) {
 const show = (id, visible = true) => $(id).classList.toggle("hidden", !visible);
 
 // ---------- navigation ----------
-const VIEWS = ["new", "results", "jobs", "settings"];
+const VIEWS = ["new", "running", "results", "jobs", "settings"];
+let currentView = "new";
 function showView(name) {
+  currentView = name;
   VIEWS.forEach((v) => show(`view-${v}`, v === name));
   const navTarget = name === "results" ? "jobs" : name;
   document.querySelectorAll(".navpane > .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === navTarget));
@@ -70,6 +72,28 @@ async function loadStatus() {
     row("\uE8B7", "Data folder", `${s.work_dir} (runs/ holds every job, structures/ your uploads)`, null, `${s.runs} job${s.runs === 1 ? "" : "s"}`),
   );
   $("about-version").textContent = `Version ${s.version}`;
+}
+
+// ---------- fresh job ----------
+function resetNewForm() {
+  state = { ...state, query: "", intent: null, candidates: [], selected: null, structure: null, preflightErrors: 0 };
+  clearTimeout(preflightTimer);
+  $("query").value = "";
+  renderUpload();
+  $("search-hint").textContent = "";
+  $("cand-body").replaceChildren();
+  $("checks").replaceChildren();
+  $("input-preview").textContent = "";
+  $("override").checked = false;
+  ["step-review", "preflight", "override-row"].forEach((id) => show(id, false));
+  $("run-btn").disabled = true;
+  $("run-hint").textContent = "Pick a MOF to continue.";
+  showError("");
+}
+function startNewSimulation() {
+  resetNewForm();
+  showView("new");
+  $("query").focus();
 }
 
 // ---------- step 1: upload (optional) ----------
@@ -111,7 +135,7 @@ async function onSearch(event) {
   const query = $("query").value.trim();
   if (!query) { $("query").focus(); return; }
   showError("");
-  ["step-review", "step-progress"].forEach((id) => show(id, false));
+  show("step-review", false);
   $("search-btn").disabled = true;
   $("search-hint").textContent = "Reading your request and searching MOFdb…";
   try {
@@ -217,7 +241,8 @@ async function runPreflight() {
 function updateRunButton() {
   const blocked = state.preflightErrors > 0 && !$("override").checked;
   $("run-btn").disabled = !state.selected || blocked;
-  $("run-hint").textContent = blocked ? "The pre-flight check found errors. Fix them, or tick “Run anyway”."
+  $("run-hint").textContent = !state.selected ? "Pick a MOF to continue."
+    : blocked ? "The pre-flight check found errors. Fix them, or tick “Run anyway”."
     : `Ready to simulate ${state.selected}.`;
 }
 
@@ -246,8 +271,9 @@ async function onRun() {
   try {
     const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ query: state.query, intent, mof: state.selected, structure_id: state.structure?.id ?? null, force: $("override").checked }) });
     state.jobId = id;
+    state.finished = null;
     show("step-progress");
-    $("step-progress").scrollIntoView({ behavior: "smooth", block: "start" });
+    showView("running");
     poll(id);
   } catch (err) {
     showError(`Could not start the simulation: ${err.message}`);
@@ -269,21 +295,42 @@ async function poll(id) {
   bar.classList.toggle("indeterminate", job.status === "queued" || (job.status === "running" && frac === 0));
   $("progress-fill").style.width = frac ? `${100 * frac}%` : "";
   $("progress-title").textContent = job.status === "queued" ? "Queued" : `Running RASPA on ${job.framework}`;
+  show("cancel-btn", true);
   const eta = job.eta_s == null ? "" : job.eta_s < 60 ? ` · about ${Math.max(5, Math.round(job.eta_s / 5) * 5)} s left` : ` · about ${Math.round(job.eta_s / 60)} min left`;
   $("progress-text").textContent = job.status === "queued"
     ? "Waiting for the previous simulation to finish…"
     : frac === 0 ? `Starting RASPA (setup and charge equilibration)… ${job.elapsed_s ? `${job.elapsed_s} s` : ""}${job.elapsed_s > 90 ? " · setup is taking unusually long; cancel if the structure may be faulty" : ""}`
     : `${Math.round(100 * frac)}% of the Monte Carlo cycles done${eta} · ${job.done} of ${job.total} pressure point${job.total > 1 ? "s" : ""} finished`;
 
-  show("nav-running", job.status === "running" || job.status === "queued");
-  $("nav-running-text").textContent = job.status === "queued" ? "Queued" : `${job.framework}: ${Math.round(100 * frac)}%`;
-  if (job.status === "running" || job.status === "queued") { setTimeout(() => poll(id), 1500); return; }
-  show("step-progress", false);
-  $("run-btn").disabled = false;
-  if (job.status === "failed") { showError(`Simulation failed: ${job.error}`); return; }
-  if (job.status === "cancelled") { showError(`Simulation cancelled. ${job.error ?? ""}`); return; }
-  renderResults(job.result);
+  const active = job.status === "running" || job.status === "queued";
+  show("nav-running", true);
+  $("nav-running-icon").classList.toggle("spin", active);
+  $("nav-running-icon").textContent = active ? "\uE895" : job.status === "failed" || job.status === "cancelled" ? "\uE783" : "\uE73E";
+  if (active) {
+    $("nav-running-text").textContent = job.status === "queued" ? `${job.framework}: queued` : `${job.framework}: ${Math.round(100 * frac)}%`;
+    setTimeout(() => poll(id), 1500);
+    return;
+  }
+  updateRunButton();
+  state.finished = job;
   loadStatus();
+  if (job.status === "failed" || job.status === "cancelled") {
+    $("nav-running-text").textContent = `${job.framework}: ${job.status}`;
+    $("progress-title").textContent = job.status === "failed" ? `Simulation failed on ${job.framework}` : "Simulation cancelled";
+    $("progress-text").textContent = job.error ?? "";
+    show("cancel-btn", false);
+    if (currentView === "running") showError(job.status === "failed" ? `Simulation failed: ${job.error}` : `Simulation cancelled. ${job.error ?? ""}`);
+    return;
+  }
+  $("nav-running-text").textContent = `${job.framework} finished · View results`;
+  if (currentView === "running") openFinished();
+}
+
+function openFinished() {
+  const job = state.finished;
+  if (!job) { showView("running"); return; }
+  if (job.result) { show("nav-running", false); renderResults(job.result); }
+  else showView("running");
 }
 
 // ---------- step 4: results ----------
@@ -583,12 +630,13 @@ $("copy-methods").addEventListener("click", async () => {
   const label = $("copy-methods").lastElementChild;
   label.textContent = "Copied"; setTimeout(() => { label.textContent = "Copy"; }, 1500);
 });
-$("again-btn").addEventListener("click", () => {
-  ["step-review", "step-progress"].forEach((id) => show(id, false));
-  showError(""); showView("new"); $("query").select();
-});
+$("again-btn").addEventListener("click", startNewSimulation);
 document.querySelectorAll(".segmented button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
-document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.view === "new") startNewSimulation();
+  else if (b.id === "nav-running-btn") (state.finished ? openFinished() : showView("running"));
+  else showView(b.dataset.view);
+}));
 $("back-btn").addEventListener("click", () => showView("jobs"));
 $("jobs-refresh").addEventListener("click", loadHistory);
 $("jobs-filter").addEventListener("input", renderHistory);

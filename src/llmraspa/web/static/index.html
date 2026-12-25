@@ -15,7 +15,7 @@
     <button class="nav-item active" data-view="new" type="button"><span class="ico" aria-hidden="true">&#xE710;</span>New simulation</button>
     <button class="nav-item" data-view="jobs" type="button"><span class="ico" aria-hidden="true">&#xE81C;</span>Jobs<span class="nav-count" id="nav-count"></span></button>
     <div class="nav-running hidden" id="nav-running">
-      <button class="nav-item" data-view="new" type="button"><span class="ico spin" aria-hidden="true">&#xE895;</span><span id="nav-running-text">Running…</span></button>
+      <button class="nav-item" id="nav-running-btn" data-view="running" type="button"><span class="ico" id="nav-running-icon" aria-hidden="true">&#xE895;</span><span id="nav-running-text">Running…</span></button>
     </div>
     <div class="nav-spacer"></div>
     <button class="nav-item" data-view="settings" type="button"><span class="ico" aria-hidden="true">&#xE713;</span>Settings</button>
@@ -102,8 +102,16 @@
         </div>
       </section>
 
-      <section class="card hidden" id="step-progress">
-        <h2><span class="step">3</span><span id="progress-title">Running RASPA</span></h2>
+    </section>
+
+    <!-- ============ Running job ============ -->
+    <section class="view hidden" id="view-running">
+      <header class="page-header">
+        <h1>Running simulation</h1>
+        <p class="subtitle">You can start another request meanwhile; it queues behind this one. Results open here when it finishes.</p>
+      </header>
+      <section class="card" id="step-progress">
+        <h2><span id="progress-title">Running RASPA</span></h2>
         <div class="progress" role="progressbar" aria-valuemin="0" id="progressbar"><div id="progress-fill"></div></div>
         <p class="muted" id="progress-text"></p>
         <div class="actions"><button class="btn" id="cancel-btn" type="button"><span class="ico" aria-hidden="true">&#xE711;</span>Cancel simulation</button></div>
