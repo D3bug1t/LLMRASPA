@@ -17,11 +17,18 @@ class LLMError(RuntimeError):
 
 class GeminiClient:
     def __init__(self, api_key: str, model: str, max_attempts: int = 5):
-        from google import genai
-
-        self._client = genai.Client(api_key=api_key)
+        self._api_key = api_key
+        self._client = None  # created on first use: importing google.genai takes ~1 s
         self.model = model
         self.max_attempts = max_attempts
+
+    @property
+    def client(self):
+        if self._client is None:
+            from google import genai
+
+            self._client = genai.Client(api_key=self._api_key)
+        return self._client
 
     def generate_json(self, prompt: str) -> dict[str, Any]:
         from google.genai import types
@@ -34,7 +41,7 @@ class GeminiClient:
 
         for attempt in range(self.max_attempts):
             try:
-                response = self._client.models.generate_content(model=self.model, contents=prompt, config=config)
+                response = self.client.models.generate_content(model=self.model, contents=prompt, config=config)
                 return parse_json_response(response.text or "")
             except errors.APIError as exc:
                 transient = exc.code == 429 or (exc.code or 0) >= 500

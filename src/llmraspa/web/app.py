@@ -162,6 +162,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     jobs = Jobs(engine)
     app = FastAPI(title="LLM-RASPA")
 
+    @app.on_event("startup")
+    def warm_up() -> None:
+        """Load the heavy libraries in the background once the server is listening, so start-up stays
+        fast and the first request does not pay for them either."""
+        def load() -> None:
+            try:
+                import google.genai  # noqa: F401  (~1 s)
+                import matplotlib.pyplot  # noqa: F401  (~0.5 s)
+                import mofdb_client  # noqa: F401
+            except Exception:  # warm-up is best effort
+                pass
+
+        threading.Thread(target=load, name="warm-up", daemon=True).start()
+
     @app.get("/api/status")
     def status() -> dict:
         from .. import __version__

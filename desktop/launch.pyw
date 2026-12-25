@@ -92,6 +92,47 @@ def error(message: str) -> None:
     root.destroy()
 
 
+def wait_with_splash(timeout: float) -> bool:
+    """Small borderless 'Starting…' window, shown until the server answers. True if it came up."""
+    import threading
+    import tkinter
+
+    ready = {"ok": False}
+    done = threading.Event()
+
+    def poll() -> None:
+        end = time.time() + timeout
+        while time.time() < end:
+            if server_up():
+                ready["ok"] = True
+                break
+            time.sleep(0.25)
+        done.set()
+
+    threading.Thread(target=poll, daemon=True).start()
+    root = tkinter.Tk()
+    root.overrideredirect(True)
+    root.attributes("-topmost", True)
+    w, h = 340, 150
+    root.geometry(f"{w}x{h}+{(root.winfo_screenwidth() - w) // 2}+{(root.winfo_screenheight() - h) // 2}")
+    root.configure(bg="#202020")
+    tkinter.Label(root, text="LLM-RASPA", fg="white", bg="#202020", font=("Segoe UI Semibold", 18)).pack(pady=(30, 4))
+    status = tkinter.Label(root, text="Starting the simulation server…", fg="#c5c5c5", bg="#202020", font=("Segoe UI", 10))
+    status.pack()
+    started = time.time()
+
+    def tick() -> None:
+        if done.is_set():
+            root.destroy()
+            return
+        status.config(text=f"Starting the simulation server… {int(time.time() - started)} s")
+        root.after(250, tick)
+
+    root.after(250, tick)
+    root.mainloop()
+    return ready["ok"]
+
+
 def main() -> int:
     edge = next((p for p in EDGE_CANDIDATES if p.exists()), None)
     if edge is None:
@@ -100,14 +141,22 @@ def main() -> int:
 
     started_here = False
     if not server_up():
+        launched = time.time()
         start_server()
         started_here = True
+        # Wait here behind a native splash window. (A file:// splash page cannot poll localhost:
+        # Edge's Private Network Access rules block it, which left the old splash stuck.)
+        if not wait_with_splash(timeout=120):
+            stop_server()
+            error(f"The LLM-RASPA server did not start within 2 minutes.\n\nSee the log:\n{LOG}")
+            return 1
+        with open(LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"server ready after {time.time() - launched:.1f} s\n")
 
-    loading = (Path(__file__).with_name("loading.html").as_uri() + f"?port={PORT}")
     profile = DATA / "window-profile"  # separate profile: the window is its own process we can wait on
     while True:
         subprocess.Popen([
-            str(edge), f"--app={loading}", f"--user-data-dir={profile}", "--window-size=1320,880",
+            str(edge), f"--app={URL}/", f"--user-data-dir={profile}", "--window-size=1320,880",
             "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
         ]).wait()
 

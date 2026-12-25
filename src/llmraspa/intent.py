@@ -8,9 +8,9 @@ arithmetic slip cannot silently change the simulation.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Literal
 
-import numpy as np
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .llm import GeminiClient, LLMError
@@ -42,14 +42,19 @@ class PressureSpec(BaseModel):
             return [self.max_pa]
         if self.spacing == "log":
             lo = self.min_pa if self.min_pa else self.max_pa / 100.0
-            return [float(p) for p in np.geomspace(lo, self.max_pa, n)]
+            ratio = math.log(self.max_pa / lo) / (n - 1)
+            grid = [lo * math.exp(i * ratio) for i in range(n)]
+            grid[-1] = self.max_pa
+            return grid
         if self.min_pa is None:
             # "N points up to X": X/N, 2X/N, ..., X
             return [(i + 1) * self.max_pa / n for i in range(n)]
-        grid = np.linspace(self.min_pa, self.max_pa, n)
+        step = (self.max_pa - self.min_pa) / (n - 1)
+        grid = [self.min_pa + i * step for i in range(n)]
+        grid[-1] = self.max_pa
         if grid[0] == 0:  # GCMC at exactly 0 Pa is meaningless
             grid[0] = grid[1] / 10.0
-        return [float(p) for p in grid]
+        return grid
 
 
 class SimulationIntent(BaseModel):

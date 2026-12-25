@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")  # headless: works on servers and in WSL without a display
-import matplotlib.pyplot as plt
-
 
 def plot_isotherm(points: list[dict], framework: str, molecule: str, temperature_k: float, out_path: Path) -> Path:
+    # Imported here: matplotlib adds ~0.5 s to start-up and is only needed once a run finishes.
+    import matplotlib
+
+    matplotlib.use("Agg")  # headless: works on servers and in WSL without a display
+    import matplotlib.pyplot as plt
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     pressures = [p["pressure_bar"] for p in points]
     uptakes = [p["uptake_mol_kg"] for p in points]
