@@ -63,6 +63,12 @@ class SimulationIntent(BaseModel):
     forcefield: str | None = None
     cutoff_angstrom: float | None = Field(None, gt=0)
     molecule: str | None = None
+    charge_method: Literal["auto", "cif", "eqeq", "qeq", "none"] | None = None
+
+    @field_validator("charge_method", mode="before")
+    @classmethod
+    def _charge_method(cls, v):
+        return None if v in (None, "", "auto") else str(v).lower()
 
     @field_validator("unit_cells")
     @classmethod
@@ -122,7 +128,8 @@ from a user's request. Return ONLY a JSON object with exactly this structure (us
     "init_cycles": integer|null,         // initialization cycles
     "forcefield": string|null,           // a RASPA force-field folder name, only if the user names one
     "cutoff_angstrom": number|null,
-    "molecule": string|null              // adsorbate, e.g. "CO2", "methane", "N2"
+    "molecule": string|null,             // adsorbate, e.g. "CO2", "methane", "N2"
+    "charge_method": "cif"|"eqeq"|"qeq"|"none"|null  // framework charges, only if the user specifies them
   },
   "discovery": {
     "name": null, "mofid": null, "mofkey": null, "database": null,

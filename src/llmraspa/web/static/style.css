@@ -60,9 +60,9 @@ h2 { font-size: 16px; margin: 0 0 14px; display: flex; align-items: center; gap:
 h3 { font-size: 14px; margin: 0 0 10px; color: var(--text-secondary); }
 .step { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 13px; display: inline-grid; place-items: center; flex: none; }
 
-textarea, input { width: 100%; font: inherit; color: var(--text-primary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+textarea, input, select { width: 100%; font: inherit; color: var(--text-primary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 textarea { resize: vertical; min-height: 72px; }
-textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
 .examples button { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; }

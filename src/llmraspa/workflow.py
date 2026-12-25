@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .charges import ChargeError, charged_cif
 from .analysis import benchmark, convergence, matching_references, overall_convergence
 from .config import Settings
 from .discovery import Candidate, MofDiscovery
@@ -51,14 +52,22 @@ class WorkflowEngine:
     def resolve(self, name: str, structure_id: str | None = None) -> Candidate | None:
         return self.structures.candidate(structure_id) if structure_id else self.discovery.by_name(name)
 
-    def prepare(self, intent: Intent, candidate: Candidate) -> tuple[SimulationConfig, list[Check]]:
-        """Build the RASPA configuration and run the pre-flight checks on it."""
+    def prepare(self, intent: Intent, candidate: Candidate) -> tuple[SimulationConfig, list[Check], str]:
+        """Build the RASPA configuration, the CIF RASPA will read, and the pre-flight checks."""
         cfg = build_config(intent.simulation, candidate, self.settings.raspa_share)
-        checks = run_preflight(cfg, candidate, self.settings.raspa_share, intent.simulation.forcefield)
-        return cfg, checks
+        run_cif = candidate.cif
+        extra: list[Check] = []
+        if cfg.charge_method == "eqeq":
+            try:
+                run_cif = charged_cif(candidate.cif, self.settings.work_dir / "charges")
+            except ChargeError as exc:
+                extra.append(Check("charges", "warn", "EQeq failed; falling back to RASPA's Qeq charges", str(exc)))
+                cfg.charge_method = "qeq"
+        checks = run_preflight(cfg, candidate, self.settings.raspa_share, intent.simulation.forcefield, run_cif)
+        return cfg, extra + checks, run_cif
 
     def preview(self, intent: Intent, candidate: Candidate) -> dict:
-        cfg, checks = self.prepare(intent, candidate)
+        cfg, checks, _ = self.prepare(intent, candidate)
         return {"preflight": summarize(checks), "config": cfg.to_dict(),
                 "input_preview": render_input(cfg.at_pressure(cfg.pressures_pa[0]))}
 
@@ -69,7 +78,7 @@ class WorkflowEngine:
         cancel: Any = None,
     ) -> dict:
         s = self.settings
-        cfg, checks = self.prepare(intent, candidate)
+        cfg, checks, run_cif = self.prepare(intent, candidate)
         if any(c.level == "error" for c in checks) and not force:
             raise PreflightError(checks)
         job_dir = new_job_dir(s.runs_dir, candidate.name)
@@ -77,7 +86,7 @@ class WorkflowEngine:
         if on_start is not None:
             on_start(job_dir, cfg)
 
-        runs = run_job(cfg, candidate.cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers, on_point_done, cancel)
+        runs = run_job(cfg, run_cif, job_dir, s.simulate_executable(), s.raspa_dir, s.max_workers, on_point_done, cancel)
         for run in runs:
             run["convergence"] = convergence(run, cfg.cycles)
         isotherm = build_isotherm(runs)

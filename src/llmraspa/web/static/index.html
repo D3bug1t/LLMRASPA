@@ -56,6 +56,15 @@
           <label class="wide">Pressures (bar, comma-separated)<input id="f-pressures" autocomplete="off"></label>
           <label>Production cycles<input id="f-cycles" type="number" min="1" step="1"></label>
           <label>Initialization cycles<input id="f-init" type="number" min="0" step="1"></label>
+          <label class="wide">Framework charges
+            <select id="f-charges">
+              <option value="auto">Auto (CIF charges if present, else EQeq for CO2/N2/O2)</option>
+              <option value="eqeq">EQeq (hMOF database scheme)</option>
+              <option value="qeq">Qeq (RASPA built-in)</option>
+              <option value="cif">From the CIF</option>
+              <option value="none">None (no electrostatics)</option>
+            </select>
+          </label>
         </div>
         <p class="muted small" id="defaults-note"></p>
         <div class="filters" id="filters"></div>

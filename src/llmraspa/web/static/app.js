@@ -120,6 +120,7 @@ function renderReview(data) {
   $("f-pressures").value = (data.pressures_pa ?? [1e5]).map(fmtP).join(", ");
   $("f-cycles").value = sim.cycles ?? DEFAULTS.cycles;
   $("f-init").value = sim.init_cycles ?? DEFAULTS.init_cycles;
+  $("f-charges").value = sim.charge_method ?? "auto";
 
   const defaulted = [];
   if (sim.cycles == null) defaulted.push("production cycles");
@@ -217,6 +218,7 @@ function editedIntent() {
   sim.pressure = { values_pa: pressures.map((p) => p * 1e5) };
   sim.cycles = int("f-cycles", 1);
   sim.init_cycles = int("f-init", 0);
+  sim.charge_method = $("f-charges").value === "auto" ? null : $("f-charges").value;
   sim.framework_name = state.selected;
   return intent;
 }
@@ -282,7 +284,8 @@ function renderResults(job) {
 
   const notes = [];
   if (conv.suggested_cycles) notes.push(`To bring every point's 95% confidence interval within ±10%, rerun with about ${conv.suggested_cycles.toLocaleString()} production cycles.`);
-  if (cfg.charge_method === "qeq") notes.push(`${r.framework} has no partial charges in its CIF, so they were assigned with RASPA charge equilibration (Qeq). Qeq charges are approximate; results can differ from DFT-derived charges.`);
+  if (cfg.charge_method === "eqeq") notes.push(`Framework charges from EQeq (the hMOF database's scheme). For publication-grade CO2 numbers, DFT-derived charges (DDEC, REPEAT) in the CIF are more accurate.`);
+  if (cfg.charge_method === "qeq") notes.push("Framework charges from RASPA's Qeq, which tends to underestimate them; CO2 uptake may be low. Choose EQeq or CIF charges if available.");
   if (cfg.charge_method === "none" && ["CO2", "N2", "O2"].includes(cfg.molecule)) notes.push("Framework electrostatics are off, so uptake of this quadrupolar gas is underestimated.");
 
   const failed = r.runs.filter((x) => x.status !== "success");
@@ -360,7 +363,7 @@ function renderBenchmark(r) {
     parts.push(el("div", {}, "Reference isotherm shown on the chart; its pressure range doesn't overlap these points (", link, ")."));
   }
   const why = [];
-  if (ref.method) why.push(`The reference used ${ref.method}; this run used ${r.config.forcefield} with ${({ qeq: "Qeq charges", cif: "CIF charges", none: "no charges" })[r.config.charge_method]}.`);
+  if (ref.method) why.push(`The reference used ${ref.method}; this run used ${r.config.forcefield} with ${({ eqeq: "EQeq charges", qeq: "Qeq charges", cif: "CIF charges", none: "no charges" })[r.config.charge_method]}.`);
   why.push("Differences of tens of percent are typical between force fields and charge schemes. Large gaps are a cue to check the model, not proof of an error.");
   if (b.other_references) why.push(`${b.other_references} more matching reference isotherm(s) in job.json.`);
   parts.push(el("div", { class: "why" }, why.join(" ")));
@@ -523,6 +526,7 @@ $("cancel-btn").addEventListener("click", async () => {
 });
 $("override").addEventListener("change", updateRunButton);
 ["f-molecule", "f-temp", "f-pressures", "f-cycles", "f-init"].forEach((id) => $(id).addEventListener("input", schedulePreflight));
+$("f-charges").addEventListener("change", runPreflight);
 $("copy-methods").addEventListener("click", async () => {
   const refs = [...$("methods-refs").children].map((li, i) => `${i + 1}. ${li.textContent}`).join("\n");
   await navigator.clipboard.writeText(`${$("methods-text").textContent}\n\nReferences\n${refs}`);

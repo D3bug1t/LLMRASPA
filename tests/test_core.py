@@ -202,3 +202,46 @@ def test_json_and_names():
     assert parse_json_response('Here you go: {"b": 2}') == {"b": 2}
     assert safe_name("my MOF (final) v2.cif") == "my_MOF_final_v2"
     assert build_isotherm([{"pressure_pa": 1e5, "loading_absolute_mol_kg": 1.0}])[0]["pressure_bar"] == 1.0
+
+
+# --- charges ---------------------------------------------------------------------------------------
+
+def test_with_charges_adds_column_in_atom_order():
+    from llmraspa.cif import with_charges
+
+    out = with_charges(CIF, [1.2, -0.6, 0.1, -0.7])
+    atoms = parse_atoms(out)
+    assert [a.charge for a in atoms] == [1.2, -0.6, 0.1, -0.7]
+    again = with_charges(out, [0.5, -0.5, 0.0, 0.0])          # replaces, does not duplicate
+    assert out.count("_atom_site_charge") == again.count("_atom_site_charge") == 1
+    with pytest.raises(ValueError):
+        with_charges(CIF, [0.0])
+
+
+def test_choose_charge_method(monkeypatch):
+    import llmraspa.charges as ch
+    from llmraspa.cif import with_charges
+    from llmraspa.raspa_input import choose_charge_method
+
+    monkeypatch.setattr(ch, "eqeq_available", lambda: True)
+    assert choose_charge_method(None, CIF, "CO2") == "eqeq"
+    assert choose_charge_method(None, CIF, "methane") == "none"
+    assert choose_charge_method(None, with_charges(CIF, [1, -1, 0, 0]), "CO2") == "cif"
+    assert choose_charge_method("qeq", CIF, "CO2") == "qeq"
+    with pytest.raises(ValueError):
+        choose_charge_method("cif", CIF, "CO2")
+    monkeypatch.setattr(ch, "eqeq_available", lambda: False)
+    assert choose_charge_method(None, CIF, "CO2") == "qeq"
+
+
+def test_normalized_p1_cif_handles_tabs_and_wraps_coordinates():
+    """MOFdb's hMOF CIFs are tab-separated with negative fractional coordinates; EQeq mis-read them
+    (every non-metal became hydrogen), so we hand it a normalized copy with the same atom order."""
+    from llmraspa.cif import normalized_p1_cif
+
+    tabbed = CIF.replace("Zn1 Zn 0.0 0.0 0.0", "Zn1\tZn\t-1.0\t0.0\t0.0").replace("O2  O  0.15", "O2\tO\t-0.85")
+    norm = normalized_p1_cif(tabbed)
+    atoms = parse_atoms(norm)
+    assert "\t" not in norm
+    assert [a.element for a in atoms] == ["Zn", "O", "C", "C"]
+    assert atoms[0].frac == (0.0, 0.0, 0.0) and atoms[1].frac[0] == pytest.approx(0.15)

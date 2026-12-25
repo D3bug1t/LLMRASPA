@@ -28,7 +28,8 @@ class PreflightError(RuntimeError):
 
 
 def run_preflight(cfg: SimulationConfig, candidate: Candidate, raspa_share: Path,
-                  requested_forcefield: str | None = None) -> list[Check]:
+                  requested_forcefield: str | None = None, run_cif: str | None = None) -> list[Check]:
+    """run_cif: the CIF RASPA will actually read (e.g. with EQeq charges added); defaults to the candidate's."""
     checks: list[Check] = []
     add = lambda *a: checks.append(Check(*a))  # noqa: E731
 
@@ -93,14 +94,24 @@ def run_preflight(cfg: SimulationConfig, candidate: Candidate, raspa_share: Path
             "RASPA2 does not ship a TraPPE force-field folder. Results will be close to, but not identical with, TraPPE.")
 
     # --- charges ---------------------------------------------------------------------------
-    if cfg.charge_method == "cif":
-        net = sum(a.charge or 0.0 for a in atoms)
+    if cfg.charge_method in ("cif", "eqeq"):
+        charged = parse_atoms(run_cif) if run_cif else atoms
+        qs = [a.charge or 0.0 for a in charged]
+        net = sum(qs)
         level = "ok" if abs(net) < 0.01 else ("warn" if nsym <= 1 else "info")
-        add("charges", level, "Framework charges from the CIF" + ("" if level == "ok" else f" (net charge {net:+.3f} e)"),
-            "A non-neutral cell distorts Ewald electrostatics." if level == "warn" else "")
+        label = "EQeq charges (Wilmer et al. 2012, hMOF database scheme)" if cfg.charge_method == "eqeq" else "Framework charges from the CIF"
+        by_el = defaultdict(list)
+        for a, q in zip(charged, qs):
+            by_el[a.element].append(q)
+        ranges = "; ".join(f"{el}: {min(v):+.2f}…{max(v):+.2f}" for el, v in sorted(by_el.items()))
+        add("charges", level, label + ("" if level == "ok" else f" (net charge {net:+.3f} e)"),
+            ("A non-neutral cell distorts Ewald electrostatics. " if level == "warn" else "") + f"Charge ranges: {ranges}.")
+        if qs and max(abs(q) for q in qs) > 3.0:
+            add("charge_values", "warn", f"Unusually large partial charge ({max(qs, key=abs):+.2f} e)",
+                "Check the structure (missing atoms or wrong oxidation states distort charge equilibration).")
     elif cfg.charge_method == "qeq":
-        add("charges", "info", "No charges in the CIF: RASPA charge equilibration (Qeq) will assign them",
-            "Qeq charges are approximate; DFT-derived charges (e.g. DDEC, REPEAT) are more accurate for CO2.")
+        add("charges", "info", "Charges from RASPA's charge equilibration (Qeq)",
+            "Qeq tends to give smaller charges than EQeq or DFT-derived schemes (DDEC, REPEAT); CO2 uptake may be underestimated.")
     elif cfg.molecule in CHARGED_MOLECULES:
         add("charges", "warn", "Framework electrostatics are off", f"{cfg.molecule} interacts electrostatically; uptake will be underestimated.")
     else:

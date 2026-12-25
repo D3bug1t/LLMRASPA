@@ -104,6 +104,65 @@ def parse_atoms(cif_text: str) -> list[Atom]:
     return []
 
 
+def normalized_p1_cif(cif_text: str, name: str = "framework") -> str:
+    """A plain P1 CIF (space-separated; label, type_symbol, fractional x y z in [0, 1)) with the same atom
+    order. External tools such as EQeq mis-read tab-separated or unusually ordered CIFs."""
+    cell = parse_cell(cif_text)
+    atoms = parse_atoms(cif_text)
+    lines = [
+        f"data_{name}",
+        f"_cell_length_a {cell.a:.6f}", f"_cell_length_b {cell.b:.6f}", f"_cell_length_c {cell.c:.6f}",
+        f"_cell_angle_alpha {cell.alpha:.6f}", f"_cell_angle_beta {cell.beta:.6f}", f"_cell_angle_gamma {cell.gamma:.6f}",
+        "_symmetry_space_group_name_H-M 'P 1'", "_symmetry_Int_Tables_number 1",
+        "loop_", "_symmetry_equiv_pos_as_xyz", "'x, y, z'",
+        "loop_", "_atom_site_label", "_atom_site_type_symbol",
+        "_atom_site_fract_x", "_atom_site_fract_y", "_atom_site_fract_z",
+    ]
+    for i, a in enumerate(atoms, 1):
+        x, y, z = (c % 1.0 for c in a.frac)
+        lines.append(f"{a.element}{i} {a.element} {x:.6f} {y:.6f} {z:.6f}")
+    return "\n".join(lines) + "\n"
+
+
+def with_charges(cif_text: str, charges: list[float]) -> str:
+    """Return the CIF with an _atom_site_charge column (replacing any existing one) in atom order."""
+    lines = cif_text.splitlines()
+    i = 0
+    while i < len(lines):
+        if lines[i].strip().lower() == "loop_":
+            j = i + 1
+            headers = []
+            while j < len(lines) and lines[j].strip().startswith("_"):
+                headers.append(lines[j].strip().split()[0].lower())
+                j += 1
+            if "_atom_site_fract_x" in headers:
+                charge_col = headers.index("_atom_site_charge") if "_atom_site_charge" in headers else None
+                header_end = j
+                rows, k = [], j
+                while k < len(lines):
+                    raw = lines[k].strip()
+                    if not raw or raw.startswith(("_", "loop_", "#", "data_")):
+                        break
+                    rows.append(k)
+                    k += 1
+                if len(rows) != len(charges):
+                    raise ValueError(f"{len(charges)} charges for {len(rows)} atoms")
+                for row_index, q in zip(rows, charges):
+                    tok = lines[row_index].split()
+                    if charge_col is not None:
+                        tok[charge_col] = f"{q:.5f}"
+                    else:
+                        tok.append(f"{q:.5f}")
+                    lines[row_index] = "  ".join(tok)
+                if charge_col is None:
+                    lines.insert(header_end, "_atom_site_charge")
+                return "\n".join(lines) + "\n"
+            i = j
+        else:
+            i += 1
+    raise ValueError("No _atom_site loop found")
+
+
 def symmetry_operation_count(cif_text: str) -> int:
     """Number of symmetry operations listed; 1 (or 0) means the CIF is already in P1."""
     lines = cif_text.splitlines()

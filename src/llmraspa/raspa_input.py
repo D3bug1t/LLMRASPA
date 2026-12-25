@@ -51,7 +51,8 @@ class SimulationConfig:
     unit_cells: list[int] = field(default_factory=lambda: [2, 2, 2])
     helium_void_fraction: float | None = None
     helium_void_fraction_source: str = ""
-    # "cif": partial charges from the CIF; "qeq": RASPA charge equilibration; "none": no electrostatics
+    # "cif": charges in the CIF; "eqeq": EQeq charges written into the CIF; "qeq": RASPA's own charge
+    # equilibration; "none": no electrostatics
     charge_method: str = "none"
 
     def to_dict(self) -> dict:
@@ -114,14 +115,26 @@ def build_config(intent: SimulationIntent, candidate: Candidate, raspa_share: Pa
     if cfg.helium_void_fraction is None:
         log.warning("No helium void fraction known for %s: excess loadings will be unreliable.", candidate.name)
 
-    if has_partial_charges(candidate.cif):
-        cfg.charge_method = "cif"
-    elif cfg.molecule in CHARGED_MOLECULES:
-        cfg.charge_method = "qeq"
-        log.info("%s has no partial charges in its CIF: assigning them with RASPA charge equilibration (Qeq).", candidate.name)
-    else:
-        cfg.charge_method = "none"
+    cfg.charge_method = choose_charge_method(intent.charge_method, candidate.cif, cfg.molecule)
     return cfg
+
+
+def choose_charge_method(requested: str | None, cif_text: str, molecule: str) -> str:
+    """Explicit choice wins. Otherwise: CIF charges if present; for adsorbates with charged sites, EQeq
+    (the hMOF database's scheme) when available, else RASPA's Qeq; for the rest, no electrostatics."""
+    from .charges import eqeq_available
+
+    if requested == "cif" and not has_partial_charges(cif_text):
+        raise ValueError("You asked for CIF charges, but this CIF has no _atom_site_charge column.")
+    if requested == "eqeq" and not eqeq_available():
+        raise ValueError("EQeq charges need the pyeqeq package (pip install pyeqeq).")
+    if requested:
+        return requested
+    if has_partial_charges(cif_text):
+        return "cif"
+    if molecule in CHARGED_MOLECULES:
+        return "eqeq" if eqeq_available() else "qeq"
+    return "none"
 
 
 def render_input(cfg: SimulationConfig) -> str:
@@ -136,7 +149,7 @@ def render_input(cfg: SimulationConfig) -> str:
         f"CutOff                        {cfg.cutoff_angstrom}",
         f"ChargeMethod                  {'None' if cfg.charge_method == 'none' else 'Ewald'}",
         f"EwaldPrecision                1e-6",
-        f"UseChargesFromCIFFile         {'yes' if cfg.charge_method == 'cif' else 'no'}",
+        f"UseChargesFromCIFFile         {'yes' if cfg.charge_method in ('cif', 'eqeq') else 'no'}",
         *([f"ChargeFromChargeEquilibration yes", f"ChargeEquilibrationPeriodic   yes"] if cfg.charge_method == "qeq" else []),
         # Keep labels like "C18": stripping them to "C" collides with the force field's exact "C"
         # (a united-atom alkane carbon), silently giving framework carbons the wrong parameters.

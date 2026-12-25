@@ -71,7 +71,13 @@ def methods_text(cfg: SimulationConfig, candidate: Candidate, ff: ForceField, ra
     pressures = (f"{p[0] / 1e5:g} bar" if len(p) == 1 else f"{len(p)} pressures between {p[0] / 1e5:g} and {p[-1] / 1e5:g} bar")
     origin = (f"taken from MOFdb [{cite(MOFDB_CITATION)}]" if candidate.source == "MOFdb" else "supplied by the user")
 
-    if cfg.charge_method == "qeq":
+    if cfg.charge_method == "eqeq":
+        from .charges import EQEQ_CITATION
+
+        elec = (f"Coulomb interactions were computed by Ewald summation (relative precision 10^-6), with framework "
+                f"partial charges from the extended charge equilibration method (EQeq) [{cite(EQEQ_CITATION)}] with its "
+                f"default parameters (dielectric screening 1.2, hydrogen electron affinity -2.0 eV, Ewald sums).")
+    elif cfg.charge_method == "qeq":
         elec = (f"Coulomb interactions were computed by Ewald summation (relative precision 10^-6), with framework "
                 f"partial charges assigned by charge equilibration (Qeq) [{cite(QEQ_CITATION)}] as implemented in RASPA.")
     elif cfg.charge_method == "cif":
